@@ -1,5 +1,6 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.TrainingDao;
@@ -46,6 +47,8 @@ class UsageMetricsReportingTest {
     private PasswordGenerator passwordGenerator;
     @Mock
     private UsageMetrics usageMetrics;
+    @Mock
+    private PasswordHasher passwordHasher;
     @InjectMocks
     private TraineeService traineeService;
     @InjectMocks
@@ -142,6 +145,7 @@ class UsageMetricsReportingTest {
     @Test
     void aSuccessfulLoginIsNotAFailure() {
         when(traineeDao.findByUsername("John.Smith")).thenReturn(Optional.of(trainee()));
+        when(passwordHasher.matches("secret", "secret")).thenReturn(true);
 
         authenticationService.authenticateAndLoad(new Credentials("John.Smith", "secret"));
 

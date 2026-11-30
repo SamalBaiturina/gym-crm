@@ -7,6 +7,7 @@ Manages trainees, trainers and trainings through a REST API.
 
 - Java 21, Maven
 - Spring Boot 3.5 (Spring Framework 6.2): web (MVC, embedded Tomcat), data JPA, validation, Actuator
+- Spring Security Crypto: BCrypt password hashing
 - Jackson (JSON), Hibernate Validator (request validation)
 - Hibernate with PostgreSQL, HikariCP connection pool
 - SLF4J + Logback, JUnit 5, Mockito, Spring MockMvc, H2 (tests only), JaCoCo
@@ -18,10 +19,11 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 
 - `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `PasswordChange`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
 - `domain.exception` - `ValidationException` (400), `NotFoundException` (404), `ForbiddenOperationException` (403)
-- `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs) and `UsageMetrics`, the port through which the services report business events to be counted
+- `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, and `PasswordHasher`, the port through which the services hash and check passwords
 - `application.service` - business logic, authentication (`AuthenticationException`, 401), validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
+- `infrastructure.security` - `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
 - `infrastructure.web` - the REST layer: `WebConfig`, `controller`, `dto`, `security` (Basic auth interceptor), `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
@@ -43,6 +45,10 @@ The script creates the tables and fills the constant `training_type` table
 
 Connection settings depend on the environment, see [Environments](#environments).
 Hibernate runs with `ddl-auto: validate`: it checks the schema but does not change it.
+
+Passwords are stored only as BCrypt hashes; every hash has its own random salt inside it, so the same password gives a different hash each time.
+Accounts created before hashing was introduced have a plain-text password and cannot log in: delete the old data
+(`docker compose down -v` for Docker, or delete the rows of the `users`, `trainee`, `trainer`, `training` and `trainee_trainer` tables) and register again.
 
 ## Run
 
@@ -210,7 +216,8 @@ With curl: `curl -u username:password ...`.
 
 Notes:
 
-- The username and the password are generated on registration (`First.Last`, with a serial number if taken; 10 random characters). The password is returned only once.
+- The username and the password are generated on registration (`First.Last`, with a serial number if taken; 10 random characters). The password is returned only once: the database keeps only its BCrypt hash, so it cannot be shown again.
+- A new password may be at most 72 bytes long, because BCrypt uses only the first 72 bytes.
 - `PATCH .../active` switches the flag to the opposite value on every call (it is not idempotent, as the task requires). The `isActive` field is required in the body, but the result does not depend on it.
 - A training type is sent as an id when a trainer is registered and returned as `{"id": 2, "name": "YOGA"}`.
   The type of a new training is the specialization of its trainer.

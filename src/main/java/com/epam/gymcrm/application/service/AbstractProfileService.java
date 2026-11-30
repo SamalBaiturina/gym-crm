@@ -1,5 +1,6 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
 import com.epam.gymcrm.domain.exception.NotFoundException;
@@ -21,8 +22,13 @@ import java.util.Locale;
  * The operations on an existing account take an {@link AuthenticatedUser}: the caller has already been
  * authenticated (by the web layer), so the services load the account by username and do not
  * check the password again.
+ * <p>
+ * Passwords are stored only as salted hashes made through the {@link PasswordHasher} port.
  */
 public abstract class AbstractProfileService<T extends UserProfile<T>> {
+
+    /** BCrypt uses only the first 72 bytes of a password, so a longer new password is rejected. */
+    private static final int MAX_PASSWORD_BYTES = 72;
 
     private final Logger log = LoggerFactory.getLogger(getClass());
 
@@ -30,6 +36,7 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
     private final String roleName;
     private UsernameGenerator usernameGenerator;
     private PasswordGenerator passwordGenerator;
+    private PasswordHasher passwordHasher;
     private UsageMetrics usageMetrics;
 
     /** @param role the role served by this service: it is used in validation and log messages */
@@ -46,6 +53,11 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
     @Autowired
     public void setPasswordGenerator(PasswordGenerator passwordGenerator) {
         this.passwordGenerator = passwordGenerator;
+    }
+
+    @Autowired
+    public void setPasswordHasher(PasswordHasher passwordHasher) {
+        this.passwordHasher = passwordHasher;
     }
 
     @Autowired
@@ -78,17 +90,21 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
         });
     }
 
-    /** Creates a profile; username and password are generated. */
+    /**
+     * Creates a profile; username and password are generated. Only the hash of the password is stored.
+     * The returned profile carries the plain generated password: the caller shows it to the user once,
+     * later it cannot be recovered from the hash.
+     */
     @Transactional
     public T create(T profile) {
         validate(profile, "create " + roleName);
         User user = profile.user();
         String username = usernameGenerator.generate(user.firstName(), user.lastName());
         String password = passwordGenerator.generate();
-        T saved = dao().save(profile.withUser(user.withCredentials(username, password)));
+        T saved = dao().save(profile.withUser(user.withCredentials(username, passwordHasher.hash(password))));
         log.info("Created {} id={}, username={}", roleName, saved.id(), username);
         usageMetrics.registrationCompleted(role);
-        return saved;
+        return saved.withUser(saved.user().withPassword(password));
     }
 
     @Transactional(readOnly = true)
@@ -96,13 +112,15 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
         return load(user);
     }
 
-    /** Replaces the password of the authenticated user. */
+    /** Replaces the password of the authenticated user; only the hash of the new password is stored. */
     @Transactional
     public void changePassword(AuthenticatedUser user, String newPassword) {
-        Validation.validated("change password of " + roleName + " username=" + user.username(),
-                () -> Validation.requireText(newPassword, "newPassword"));
+        Validation.validated("change password of " + roleName + " username=" + user.username(), () -> {
+            Validation.requireText(newPassword, "newPassword");
+            Validation.requireMaxBytes(newPassword, MAX_PASSWORD_BYTES, "newPassword");
+        });
         T profile = load(user);
-        dao().save(profile.withUser(profile.user().withPassword(newPassword)));
+        dao().save(profile.withUser(profile.user().withPassword(passwordHasher.hash(newPassword))));
         log.info("Password changed for {} username={}", roleName, user.username());
     }
 

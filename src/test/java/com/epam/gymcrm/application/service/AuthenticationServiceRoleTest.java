@@ -1,5 +1,6 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
@@ -27,28 +28,33 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class AuthenticationServiceRoleTest {
 
+    private static final String HASH = "hashed-secret";
+
     @Mock
     private TraineeDao traineeDao;
     @Mock
     private TrainerDao trainerDao;
+    @Mock
+    private PasswordHasher passwordHasher;
     @Mock
     private UsageMetrics usageMetrics;
     @InjectMocks
     private AuthenticationService service;
 
     private Trainee trainee() {
-        User user = new User("John", "Smith", "John.Smith", "secret", true);
+        User user = new User("John", "Smith", "John.Smith", HASH, true);
         return new Trainee(1L, user, LocalDate.of(2000, 1, 1), "Astana");
     }
 
     private Trainer trainer() {
-        User user = new User("Anna", "Brown", "Anna.Brown", "secret", true);
+        User user = new User("Anna", "Brown", "Anna.Brown", HASH, true);
         return new Trainer(5L, user, new TrainingType("YOGA"));
     }
 
     @Test
     void traineeCredentialsGiveTraineeRole() {
         when(traineeDao.findByUsername("John.Smith")).thenReturn(Optional.of(trainee()));
+        when(passwordHasher.matches("secret", HASH)).thenReturn(true);
 
         AuthenticatedUser user = service.authenticateAndLoad(new Credentials("John.Smith", "secret"));
 
@@ -61,6 +67,7 @@ class AuthenticationServiceRoleTest {
     void trainerCredentialsGiveTrainerRole() {
         when(traineeDao.findByUsername("Anna.Brown")).thenReturn(Optional.empty());
         when(trainerDao.findByUsername("Anna.Brown")).thenReturn(Optional.of(trainer()));
+        when(passwordHasher.matches("secret", HASH)).thenReturn(true);
 
         AuthenticatedUser user = service.authenticateAndLoad(new Credentials("Anna.Brown", "secret"));
 

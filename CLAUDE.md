@@ -43,11 +43,12 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | --- | --- |
 | `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `AuthenticatedUser`, `Role`, `PasswordChange`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, and `UsageMetrics` (business events that are counted) |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted) and `PasswordHasher` (hashing and checking passwords) |
 | `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`), `AuthenticationException` |
 | `infrastructure.web` | Controllers, DTOs, error handling, security, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
+| `infrastructure.security` | `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean), `SpringPasswordHasher` (implements `PasswordHasher`) |
 
 Rules:
 
@@ -72,6 +73,10 @@ Rules:
 - Services work with an already authenticated user and never check the password again.
   A service checks the role (`AuthenticatedUser.requireRole`) and loads the user's own profile.
 - An unknown username and a wrong password give the same 401 response.
+- Passwords are stored only as BCrypt hashes (the random salt is inside the hash). Services hash and check passwords
+  through the `PasswordHasher` port and must not import Spring Security. Registration returns the plain generated password once;
+  the database never holds it. A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
+- A service test that uses `@InjectMocks` and creates an account, changes a password or authenticates needs `@Mock PasswordHasher`.
 
 ## Errors
 

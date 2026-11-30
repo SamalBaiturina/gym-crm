@@ -1,5 +1,6 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
@@ -17,8 +18,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 /**
- * Checks a username and password against trainees and trainers. An unknown username and a wrong
- * password give the same result, so the response does not reveal which usernames exist.
+ * Checks a username and password against trainees and trainers. The password is compared with the stored
+ * hash through the {@link PasswordHasher} port. An unknown username and a wrong password give the same
+ * result, so the response does not reveal which usernames exist.
  */
 @Service
 public class AuthenticationService {
@@ -27,6 +29,7 @@ public class AuthenticationService {
 
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
+    private PasswordHasher passwordHasher;
     private UsageMetrics usageMetrics;
 
     @Autowired
@@ -37,6 +40,11 @@ public class AuthenticationService {
     @Autowired
     public void setTrainerDao(TrainerDao trainerDao) {
         this.trainerDao = trainerDao;
+    }
+
+    @Autowired
+    public void setPasswordHasher(PasswordHasher passwordHasher) {
+        this.passwordHasher = passwordHasher;
     }
 
     @Autowired
@@ -65,6 +73,6 @@ public class AuthenticationService {
 
     private <T extends UserProfile<T>> Optional<T> find(ProfileDao<T> dao, Credentials credentials) {
         return dao.findByUsername(credentials.username())
-                .filter(profile -> profile.user().passwordMatches(credentials.password()));
+                .filter(profile -> passwordHasher.matches(credentials.password(), profile.user().password()));
     }
 }

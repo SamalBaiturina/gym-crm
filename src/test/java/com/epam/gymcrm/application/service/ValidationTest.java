@@ -49,4 +49,18 @@ class ValidationTest {
         assertThrows(IllegalArgumentException.class, () -> Validation.requireUser(User.of("John", null)));
         assertDoesNotThrow(() -> Validation.requireUser(User.of("John", "Smith")));
     }
+
+    @Test
+    void requireMaxBytes_countsBytesNotCharacters() {
+        assertDoesNotThrow(() -> Validation.requireMaxBytes("a".repeat(72), 72, "newPassword"));
+        assertDoesNotThrow(() -> Validation.requireMaxBytes(null, 72, "newPassword"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> Validation.requireMaxBytes("a".repeat(73), 72, "newPassword"));
+        // a Cyrillic letter takes 2 bytes in UTF-8: 37 letters are 74 bytes
+        assertThrows(IllegalArgumentException.class,
+                () -> Validation.requireMaxBytes("я".repeat(37), 72, "newPassword"));
+
+        assertEquals("newPassword must be at most 72 bytes", error.getMessage());
+    }
 }

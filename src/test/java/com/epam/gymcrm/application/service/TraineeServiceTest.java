@@ -1,5 +1,6 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
@@ -52,6 +53,8 @@ class TraineeServiceTest {
     @Mock
     private PasswordGenerator passwordGenerator;
     @Mock
+    private PasswordHasher passwordHasher;
+    @Mock
     private UsageMetrics usageMetrics;
     @InjectMocks
     private TraineeService service;
@@ -76,9 +79,10 @@ class TraineeServiceTest {
     // ---------- create ----------
 
     @Test
-    void create_generatesCredentialsAndSaves() {
+    void create_storesTheHashAndReturnsThePlainPasswordOnce() {
         when(usernameGenerator.generate("John", "Smith")).thenReturn("John.Smith");
         when(passwordGenerator.generate()).thenReturn("pass123456");
+        when(passwordHasher.hash("pass123456")).thenReturn("hashed-pass123456");
         when(traineeDao.save(any(Trainee.class))).thenAnswer(invocation -> {
             Trainee toSave = invocation.getArgument(0);
             return toSave.withId(1L);
@@ -86,6 +90,7 @@ class TraineeServiceTest {
 
         Trainee result = service.create(new Trainee(null, User.of("John", "Smith"), null, null));
 
+        assertEquals("hashed-pass123456", savedTrainee().user().password());
         assertEquals(1L, result.id());
         assertEquals("John.Smith", result.user().username());
         assertEquals("pass123456", result.user().password());
@@ -155,12 +160,21 @@ class TraineeServiceTest {
     // ---------- change password ----------
 
     @Test
-    void changePassword_savesNewPassword() {
+    void changePassword_savesTheHashOfTheNewPassword() {
         givenStoredTrainee(true);
+        when(passwordHasher.hash("newPass")).thenReturn("hashed-newPass");
 
         service.changePassword(USER, "newPass");
 
-        assertEquals("newPass", savedTrainee().user().password());
+        assertEquals("hashed-newPass", savedTrainee().user().password());
+    }
+
+    @Test
+    void changePassword_longerThan72Bytes_throwsAndSavesNothing() {
+        String tooLong = "a".repeat(73);
+
+        assertThrows(IllegalArgumentException.class, () -> service.changePassword(USER, tooLong));
+        verify(traineeDao, never()).save(any());
     }
 
     @Test

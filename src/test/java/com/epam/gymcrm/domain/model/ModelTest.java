@@ -42,20 +42,6 @@ class ModelTest {
     }
 
     @Test
-    void passwordMatches_isTrueOnlyForTheSamePassword() {
-        User user = User.of("John", "Smith").withCredentials("John.Smith", "secret");
-
-        assertTrue(user.passwordMatches("secret"));
-        assertFalse(user.passwordMatches("wrong"));
-        assertFalse(user.passwordMatches(null));
-    }
-
-    @Test
-    void passwordMatches_isFalseWhenUserHasNoPassword() {
-        assertFalse(User.of("John", "Smith").passwordMatches("secret"));
-    }
-
-    @Test
     void credentialsKeepUsernameAndPassword() {
         Credentials credentials = new Credentials("John.Smith", "secret");
 
