@@ -1,6 +1,5 @@
 package com.epam.gymcrm.infrastructure.web;
 
-import com.epam.gymcrm.application.service.AuthenticationException;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.exception.ValidationException;
@@ -28,9 +27,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
+
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
+import org.springframework.security.authentication.BadCredentialsException;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -78,7 +79,7 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/unauthorized")
         public void unauthorized() {
-            throw new AuthenticationException();
+            throw new BadCredentialsException("Bad credentials");
         }
 
         @GetMapping("/boom")
@@ -129,7 +130,7 @@ class GlobalExceptionHandlerTest {
     void authenticationExceptionIs401WithChallengeHeader() throws Exception {
         mockMvc.perform(get("/test/unauthorized"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"gym-crm\""))
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
                 .andExpect(jsonPath("$.type").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.details[0]").value("Invalid username or password"));
     }

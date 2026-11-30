@@ -7,7 +7,7 @@ Manages trainees, trainers and trainings through a REST API.
 
 - Java 21, Maven
 - Spring Boot 3.5 (Spring Framework 6.2): web (MVC, embedded Tomcat), data JPA, validation, Actuator
-- Spring Security Crypto: BCrypt password hashing
+- Spring Security: stateless authentication with JWT (signed with HS256 by the Nimbus JOSE library), BCrypt password hashing
 - Jackson (JSON), Hibernate Validator (request validation)
 - Hibernate with PostgreSQL, HikariCP connection pool
 - SLF4J + Logback, JUnit 5, Mockito, Spring MockMvc, H2 (tests only), JaCoCo
@@ -20,11 +20,11 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `PasswordChange`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
 - `domain.exception` - `ValidationException` (400), `NotFoundException` (404), `ForbiddenOperationException` (403)
 - `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, and `PasswordHasher`, the port through which the services hash and check passwords
-- `application.service` - business logic, authentication (`AuthenticationException`, 401), validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers
+- `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter)
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
-- `infrastructure.security` - `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
-- `infrastructure.web` - the REST layer: `WebConfig`, `controller`, `dto`, `security` (Basic auth interceptor), `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
+- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `AuthenticationEventListener`, `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
+- `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
 Ports that change data (`delete`, `updateTrainers`, saving a `Training`) take domain objects instead of ids, so a row loaded by a service is not loaded again by the DAO.
@@ -57,6 +57,8 @@ export DB_PASSWORD=your_password
 mvn spring-boot:run
 ```
 
+The `local` profile has a development JWT secret, so `JWT_SECRET` is optional here; every other profile requires it (see Environments).
+
 This starts the `local` profile. The API listens on port 8080 (use `--server.port=9090` to change it).
 An executable jar is built with `mvn clean package` and started with `java -jar target/gym-crm-1.0-SNAPSHOT.jar`.
 
@@ -75,7 +77,14 @@ Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
 cp .env.example .env
 ```
 
-Open `.env` and set `DB_PASSWORD`. The `.env` file is listed in `.gitignore` and is never committed.
+Open `.env` and set `DB_PASSWORD` and `JWT_SECRET`. The secret signs the tokens and must be at least 32 characters long;
+generate a random one with:
+
+```
+openssl rand -base64 48
+```
+
+The `.env` file is listed in `.gitignore` and is never committed.
 
 ### Build and run
 
@@ -96,7 +105,7 @@ curl -X POST localhost:8080/trainees -H "Content-Type: application/json" \
 ```
 
 Both containers must be `healthy` and the health response must contain `"status":"UP"`.
-The registration returns the generated username and password, see [REST API](#rest-api) for the other calls.
+The registration returns the generated username and password and a token, see [REST API](#rest-api) for the other calls.
 
 ### Logs and shell
 
@@ -131,6 +140,8 @@ settings in `src/main/resources` (`application-local.yml`, `application-dev.yml`
 | `prod` | `gymcrm_prod` | `DB_HOST`, default `localhost` | `DB_USER`, default `postgres` | `DB_PASSWORD`, required | 20 |
 
 Create the database of the environment and run the schema script against it (see Database).
+The JWT secret comes from `JWT_SECRET` (at least 32 bytes). Only `local` has a default secret, meant for development;
+`dev`, `stg` and `prod` do not start without it.
 Passwords are read from environment variables and are never committed. Only `local` has a default password;
 `dev`, `stg` and `prod` have none: set `DB_PASSWORD`, otherwise the database rejects the connection and the application
 does not start, so a misconfigured deployment fails at once.
@@ -168,38 +179,41 @@ The application also counts three business events. They are custom Prometheus me
 |--------|----------------|
 | `gymcrm_registrations_total{role="trainee"}` and `{role="trainer"}` | Created accounts, one series per role |
 | `gymcrm_trainings_added_total` | Trainings saved |
-| `gymcrm_auth_failures_total` | Requests with an unknown username or a wrong password |
+| `gymcrm_auth_failures_total` | Failed password checks (login and password change) with an unknown username or a wrong password |
 
 A counter starts at 0 when the application starts and grows until the next restart.
 
-The Actuator endpoints do not need the Basic authentication header and are not written to the REST call log.
+The Actuator endpoints do not need a token and are not written to the REST call log.
 In a real deployment they must be closed from outside (a separate management port or a firewall).
 
 ## REST API
 
 ### Authentication
 
-Every endpoint except the two registrations needs the HTTP Basic header:
+The API uses JSON Web Tokens (JWT). Registration and login return a token; every other call sends it in the header:
 
 ```
-Authorization: Basic base64(username:password)
+Authorization: Bearer <token>
 ```
 
-With curl: `curl -u username:password ...`.
-
-- Missing or wrong credentials: `401` with `WWW-Authenticate: Basic realm="gym-crm"`.
-- A deactivated user gets `403` on every endpoint except `PATCH .../active`, so he can switch himself back on.
-- The user can work only with his own data: for `/trainees/{username}` and `/trainers/{username}` the username in the path must be the one from the header, otherwise `403`.
+- Public endpoints (no token): `POST /trainees`, `POST /trainers`, `POST /login` and the Actuator endpoints.
+- A token is valid for 30 minutes. It is signed by the application (HS256), so it cannot be changed or forged,
+  but its content is only encoded, not encrypted: it carries the username and the times, nothing secret.
+- No token, an invalid or expired token, or a token of a deleted account: `401` with `WWW-Authenticate: Bearer`.
+- Login with an unknown username or a wrong password: `401` with the same message, so the response does not reveal which usernames exist.
+- A deactivated user can log in, but gets `403` on every endpoint except `PATCH .../active`, so he can switch himself back on.
+- The user can work only with his own data: for `/trainees/{username}` and `/trainers/{username}` the username in the path must be the one from the token, otherwise `403`.
   A training can be added only by its trainee or its trainer.
+- The application keeps no session: every request is checked by its token alone.
 
 ### Endpoints
 
 | # | Method and path | What it does | Auth |
 |---|-----------------|--------------|------|
-| 1 | `POST /trainees` | Register a trainee, returns `{username, password}` | no |
-| 2 | `POST /trainers` | Register a trainer (`specializationId` is a training type id), returns `{username, password}` | no |
-| 3 | `GET /login` | Check the credentials | yes |
-| 4 | `PUT /login` | Change the password, body `{"newPassword": "..."}` | yes |
+| 1 | `POST /trainees` | Register a trainee, returns `{username, password, token}` | no |
+| 2 | `POST /trainers` | Register a trainer (`specializationId` is a training type id), returns `{username, password, token}` | no |
+| 3 | `POST /login` | Log in, body `{"username": "...", "password": "..."}`, returns `{token}` | no |
+| 4 | `PUT /login` | Change the password, body `{"oldPassword": "...", "newPassword": "..."}` | yes |
 | 5 | `GET /trainees/{username}` | Trainee profile with his trainers | yes |
 | 6 | `PUT /trainees/{username}` | Update the trainee profile | yes |
 | 7 | `DELETE /trainees/{username}` | Delete the trainee (hard delete, his trainings are deleted too) | yes |
@@ -223,13 +237,13 @@ Notes:
   The type of a new training is the specialization of its trainer.
 - The name filters match the first name only. All filters are optional.
 - "Not assigned trainers" are only active trainers.
-- Registration returns `200` with the credentials.
-- Training types are available only after login, so register a trainee first, then ask `GET /training-types` for the ids.
+- Registration returns `200` with the credentials and a token.
+- Training types are available only with a token, so register a trainee first, then ask `GET /training-types` for the ids.
 
 ### Examples
 
 ```bash
-# register a trainee, the response has the generated username and password
+# register a trainee, the response has the generated username and password and a token
 curl -X POST localhost:8080/trainees -H "Content-Type: application/json" \
   -d '{"firstName":"John","lastName":"Smith","dateOfBirth":"2000-01-01","address":"Astana"}'
 
@@ -237,19 +251,27 @@ curl -X POST localhost:8080/trainees -H "Content-Type: application/json" \
 curl -X POST localhost:8080/trainers -H "Content-Type: application/json" \
   -d '{"firstName":"Anna","lastName":"Brown","specializationId":2}'
 
+# log in, the response is {"token": "..."}; keep the token in a shell variable
+TOKEN=$(curl -s -X POST localhost:8080/login -H "Content-Type: application/json" \
+  -d '{"username":"John.Smith","password":"PASSWORD"}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+
 # profile of the trainee
-curl -u John.Smith:PASSWORD localhost:8080/trainees/John.Smith
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/trainees/John.Smith
 
 # assign trainers
-curl -u John.Smith:PASSWORD -X PUT localhost:8080/trainees/John.Smith/trainers \
+curl -H "Authorization: Bearer $TOKEN" -X PUT localhost:8080/trainees/John.Smith/trainers \
   -H "Content-Type: application/json" -d '{"trainers":[{"username":"Anna.Brown"}]}'
 
 # add a training
-curl -u John.Smith:PASSWORD -X POST localhost:8080/trainings -H "Content-Type: application/json" \
+curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/trainings -H "Content-Type: application/json" \
   -d '{"traineeUsername":"John.Smith","trainerUsername":"Anna.Brown","trainingName":"Morning yoga","trainingDate":"2026-11-01","trainingDuration":60}'
 
 # trainings of the trainee in a period
-curl -u John.Smith:PASSWORD "localhost:8080/trainees/John.Smith/trainings?periodFrom=2026-01-01&trainingType=YOGA"
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/trainees/John.Smith/trainings?periodFrom=2026-01-01&trainingType=YOGA"
+
+# change the password
+curl -H "Authorization: Bearer $TOKEN" -X PUT localhost:8080/login -H "Content-Type: application/json" \
+  -d '{"oldPassword":"PASSWORD","newPassword":"NEW_PASSWORD"}'
 ```
 
 ### Errors
@@ -264,12 +286,12 @@ Every error has the same JSON body and never contains a stack trace:
 |--------|--------|------|
 | 400 | `VALIDATION_ERROR` | invalid body, parameter or business rule (for example an unknown training type id) |
 | 400 | `MALFORMED_REQUEST` | the body is missing or is not valid JSON |
-| 401 | `UNAUTHORIZED` | missing or wrong credentials |
+| 401 | `UNAUTHORIZED` | no valid token, or a wrong username or password at login or password change |
 | 403 | `FORBIDDEN` | the path username is not the caller's, the account is deactivated, or the caller may not add this training |
 | 404 | `NOT_FOUND` | the trainee, trainer or training type does not exist |
 | 500 | `INTERNAL_ERROR` | unexpected error (the details are only in the server log) |
 
-Other errors of Spring MVC (wrong method `405`, wrong content type `415`) use the same body.
+Other errors of Spring MVC (wrong method `405`, wrong content type `415`) and the 401 and 403 answers of Spring Security use the same body.
 
 ### API documentation
 
@@ -280,10 +302,11 @@ The controllers are annotated with Swagger (OpenAPI) annotations: a tag per cont
 - Every request gets a transaction id. It is taken from the `X-Transaction-Id` header if the caller sent a valid one (up to 64 characters: letters, digits, `.`, `_`, `-`), otherwise a UUID is generated. The id is written in every log line of the request (the square brackets in the log pattern) and is returned in the `X-Transaction-Id` response header.
 - Every REST call is logged in one line: method, path, status and time. The level depends on the status: INFO below 400, WARN for 4xx, ERROR for 5xx.
 - The query string and the request and response bodies (the error message for a failed call) can hold personal data, so they are logged in a second line at DEBUG only. Production logs at INFO do not contain them.
-- Passwords (`password`, `newPassword`) are masked as `***`, headers are never logged (so `Authorization` is never in the log), long bodies are cut after 1000 characters.
+- Passwords and tokens (`password`, `oldPassword`, `newPassword`, `token`) are masked as `***`, headers are never logged (so `Authorization` is never in the log), long bodies are cut after 1000 characters.
   A request rejected before its body was read (for example 401) has no body in the DEBUG line.
 - The application logs at INFO by default; DEBUG for `com.epam.gymcrm` is switched on in tests (`src/test/resources/logback-test.xml`) and can be switched on for a run with `--logging.level.com.epam.gymcrm=DEBUG`.
-- Failures in the services and DAOs (validation, authentication, entity not found) are logged as WARN with the username or id before the exception is thrown.
+- Failures in the services and DAOs (validation, entity not found) are logged as WARN with the username or id before the exception is thrown.
+- Every password check is logged: INFO when it passes, WARN with the username when it fails. A rejected token and a denied access are logged as WARN; the token itself is never logged.
 - Calls to `/actuator/**` are not logged: health checks and metric scrapes come every few seconds.
 
 ## Tests
@@ -293,7 +316,9 @@ mvn clean test
 ```
 
 - Service tests use Mockito mocks.
-- Controller tests use `@WebMvcTest`: the real controllers, interceptor, filters and exception handler with mocked services.
+- Controller tests use `@WebMvcTest`: the real controllers, the Spring Security chain with real tokens, the filters and the exception handler, with mocked services.
+- `SecurityRulesTest` checks the access rules: no token, a broken, foreign or expired token, another user's data, a deactivated account.
+- `JwtServiceTest` checks that tokens carry the username and that changed, foreign and expired tokens are rejected.
 - DAO tests use `@DataJpaTest` on in-memory H2.
 - `QueryCountTest` uses Hibernate statistics to check that the training lists run one query each (no N+1)
   and that saving a training or changing trainers does not load the trainee and trainers again.

@@ -1,14 +1,9 @@
 package com.epam.gymcrm.application.service;
 
-import com.epam.gymcrm.application.port.out.PasswordHasher;
-import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
-import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
-import com.epam.gymcrm.domain.model.UserProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,9 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 /**
- * Checks a username and password against trainees and trainers. The password is compared with the stored
- * hash through the {@link PasswordHasher} port. An unknown username and a wrong password give the same
- * result, so the response does not reveal which usernames exist.
+ * The application side of authentication. It finds the account of a username for the security layer and
+ * records the result of every password check (the log and the failed-login counter). The password itself is
+ * compared with the stored hash by the security layer; this service never sees it.
  */
 @Service
 public class AuthenticationService {
@@ -29,7 +24,6 @@ public class AuthenticationService {
 
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
-    private PasswordHasher passwordHasher;
     private UsageMetrics usageMetrics;
 
     @Autowired
@@ -43,38 +37,29 @@ public class AuthenticationService {
     }
 
     @Autowired
-    public void setPasswordHasher(PasswordHasher passwordHasher) {
-        this.passwordHasher = passwordHasher;
-    }
-
-    @Autowired
     public void setUsageMetrics(UsageMetrics usageMetrics) {
         this.usageMetrics = usageMetrics;
     }
 
     /**
-     * Finds out who is calling in one pass: looks the user up by username (the trainees first, then the
-     * trainers), checks the password and returns the username, the role and the active flag.
-     *
-     * @throws AuthenticationException if there is no such user or the password is wrong
+     * Looks the account up by username: the trainees first, then the trainers (usernames are unique across both).
      */
     @Transactional(readOnly = true)
-    public AuthenticatedUser authenticateAndLoad(Credentials credentials) {
-        return find(traineeDao, credentials)
-                .map(trainee -> new AuthenticatedUser(credentials.username(), Role.TRAINEE,
-                        trainee.user().isActive()))
-                .or(() -> find(trainerDao, credentials)
-                        .map(trainer -> new AuthenticatedUser(credentials.username(), Role.TRAINER,
-                                trainer.user().isActive())))
-                .orElseThrow(() -> {
-                    log.warn("Authentication failed for username={}", credentials.username());
-                    usageMetrics.authenticationFailed();
-                    return new AuthenticationException();
-                });
+    public Optional<UserAccount> findAccount(String username) {
+        return traineeDao.findByUsername(username)
+                .map(trainee -> UserAccount.of(trainee.user(), Role.TRAINEE))
+                .or(() -> trainerDao.findByUsername(username)
+                        .map(trainer -> UserAccount.of(trainer.user(), Role.TRAINER)));
     }
 
-    private <T extends UserProfile<T>> Optional<T> find(ProfileDao<T> dao, Credentials credentials) {
-        return dao.findByUsername(credentials.username())
-                .filter(profile -> passwordHasher.matches(credentials.password(), profile.user().password()));
+    /** A login or a password change came with the right password. */
+    public void passwordAccepted(String username) {
+        log.info("Password check passed for username={}", username);
+    }
+
+    /** A login or a password change came with an unknown username or a wrong password. */
+    public void passwordRejected(String username) {
+        log.warn("Password check failed for username={}", username);
+        usageMetrics.authenticationFailed();
     }
 }

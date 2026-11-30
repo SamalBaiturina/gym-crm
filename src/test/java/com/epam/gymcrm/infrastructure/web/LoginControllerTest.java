@@ -1,133 +1,159 @@
 package com.epam.gymcrm.infrastructure.web;
 
-import com.epam.gymcrm.application.service.AuthenticationException;
+import com.epam.gymcrm.application.service.UserAccount;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
-import java.util.stream.Stream;
+import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/** Login and password change. The passwords are checked by Spring Security against real BCrypt hashes. */
 class LoginControllerTest extends ControllerTestBase {
 
-    private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
-    private static final String JOHN_HEADER = basic("John.Smith", "secret12345");
+    private static final String PASSWORD = "secret12345";
 
-    private static String basic(String username, String password) {
-        return "Basic " + encode(username + ":" + password);
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    /** An account whose stored hash really belongs to PASSWORD, so the real password check can pass. */
+    private void givenAccountWithPassword(String username, Role role, boolean active) {
+        when(authenticationService.findAccount(username)).thenReturn(Optional.of(
+                new UserAccount(username, passwordEncoder.encode(PASSWORD), role, active)));
     }
 
-    private static String encode(String raw) {
-        return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    private static String loginBody(String username, String password) {
+        return "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
     }
 
-    static Stream<String> malformedHeaders() {
-        return Stream.of(
-                "Bearer abc",
-                "Basic",
-                "Basic !!!not-base64",
-                "Basic " + encode("no-colon"),
-                "Basic " + encode("user:"),
-                "Basic " + encode(":password"));
-    }
-
-    @Test
-    void loginReturns200ForValidCredentials() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
-
-        mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
-                .andExpect(status().isOk());
+    private static String changeBody(String oldPassword, String newPassword) {
+        return "{\"oldPassword\":\"" + oldPassword + "\",\"newPassword\":\"" + newPassword + "\"}";
     }
 
     @Test
-    void passwordMayContainAColon() throws Exception {
-        Credentials withColon = new Credentials("John.Smith", "pa:ss");
-        when(authenticationService.authenticateAndLoad(withColon)).thenReturn(new AuthenticatedUser(withColon.username(),  Role.TRAINER, true));
+    void loginReturnsATokenOfTheUser() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
 
-        mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, basic("John.Smith", "pa:ss")))
-                .andExpect(status().isOk());
+        String response = mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("John.Smith", PASSWORD)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        String token = JsonPath.read(response, "$.token");
+        assertEquals("John.Smith", jwtService.parseUsername(token));
     }
 
     @Test
-    void loginWithoutHeaderIs401WithChallenge() throws Exception {
-        mockMvc.perform(get("/login"))
+    void aDeactivatedUserCanLogInSoThatHeCanActivateHimself() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, false);
+
+        mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("John.Smith", PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    @Test
+    void aWrongPasswordIs401() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
+
+        mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("John.Smith", "wrong")))
                 .andExpect(status().isUnauthorized())
-                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"gym-crm\""))
-                .andExpect(jsonPath("$.type").value("UNAUTHORIZED"));
-
-        verifyNoInteractions(authenticationService);
-    }
-
-    @ParameterizedTest
-    @MethodSource("malformedHeaders")
-    void loginWithMalformedHeaderIs401(String authorization) throws Exception {
-        mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, authorization))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.type").value("UNAUTHORIZED"));
-
-        verifyNoInteractions(authenticationService);
-    }
-
-    @Test
-    void loginWithWrongCredentialsIs401() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenThrow(new AuthenticationException());
-
-        mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
-                .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+                .andExpect(jsonPath("$.type").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.details[0]").value("Invalid username or password"));
     }
 
     @Test
-    void changePasswordOfTraineeGoesToTraineeService() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
+    void anUnknownUsernameGetsTheSameAnswerAsAWrongPassword() throws Exception {
+        mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("nobody", PASSWORD)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.details[0]").value("Invalid username or password"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"username\":\"John.Smith\"}", "{\"username\":\" \",\"password\":\"x\"}", "not json"})
+    void loginRejectsAnIncompleteBody(String body) throws Exception {
+        mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(authenticationService);
+    }
+
+    @Test
+    void changePasswordOfATraineeChecksTheOldPasswordAndGoesToTheTraineeService() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
 
         mockMvc.perform(put("/login")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\"newSecret1\"}"))
+                        .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isOk());
 
-        verify(traineeService).changePassword(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true), "newSecret1");
+        verify(traineeService).changePassword(new AuthenticatedUser("John.Smith", Role.TRAINEE, true), "newSecret1");
         verifyNoInteractions(trainerService);
     }
 
     @Test
-    void changePasswordOfTrainerGoesToTrainerService() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINER, true));
+    void changePasswordOfATrainerGoesToTheTrainerService() throws Exception {
+        givenAccountWithPassword("Anna.Brown", Role.TRAINER, true);
 
         mockMvc.perform(put("/login")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer("Anna.Brown"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\"newSecret1\"}"))
+                        .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isOk());
 
-        verify(trainerService).changePassword(new AuthenticatedUser(JOHN.username(),  Role.TRAINER, true), "newSecret1");
+        verify(trainerService).changePassword(new AuthenticatedUser("Anna.Brown", Role.TRAINER, true), "newSecret1");
         verifyNoInteractions(traineeService);
     }
 
     @Test
-    void changePasswordRejectsBlankNewPassword() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
+    void changePasswordWithAWrongOldPasswordIs401() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
 
         mockMvc.perform(put("/login")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\" \"}"))
+                        .content(changeBody("wrong", "newSecret1")))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(traineeService, trainerService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"newPassword\":\"newSecret1\"}", "{\"oldPassword\":\"secret12345\",\"newPassword\":\" \"}"})
+    void changePasswordRejectsAnIncompleteBody(String body) throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
+
+        mockMvc.perform(put("/login")
+                        .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("VALIDATION_ERROR"));
 
@@ -135,14 +161,24 @@ class LoginControllerTest extends ControllerTestBase {
     }
 
     @Test
-    void changePasswordWithWrongOldPasswordIs401() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenThrow(new AuthenticationException());
+    void changePasswordWithoutATokenIs401() throws Exception {
+        mockMvc.perform(put("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(changeBody(PASSWORD, "newSecret1")))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(traineeService, trainerService);
+    }
+
+    @Test
+    void aDeactivatedUserCannotChangeThePassword() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, false);
 
         mockMvc.perform(put("/login")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"newPassword\":\"newSecret1\"}"))
-                .andExpect(status().isUnauthorized());
+                        .content(changeBody(PASSWORD, "newSecret1")))
+                .andExpect(status().isForbidden());
 
         verifyNoInteractions(traineeService, trainerService);
     }

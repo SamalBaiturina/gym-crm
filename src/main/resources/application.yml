@@ -30,3 +30,11 @@ info:
   app:
     name: Gym CRM System
     description: Trainees, trainers and their trainings
+
+
+gymcrm:
+  jwt:
+    # the key that signs the tokens, at least 32 bytes; comes from the environment, never committed
+    secret: ${JWT_SECRET}
+    # how long a token is valid after login or registration
+    expiration: 30m

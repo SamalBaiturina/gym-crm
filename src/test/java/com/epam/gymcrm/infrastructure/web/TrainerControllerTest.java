@@ -40,7 +40,8 @@ class TrainerControllerTest extends ControllerTestBase {
                         .content("{\"firstName\":\"Anna\",\"lastName\":\"Brown\",\"specializationId\":2}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("Anna.Brown"))
-                .andExpect(jsonPath("$.password").value("secret12345"));
+                .andExpect(jsonPath("$.password").value("secret12345"))
+                .andExpect(jsonPath("$.token").isNotEmpty());
 
         ArgumentCaptor<RegisterTrainer> captor = ArgumentCaptor.forClass(RegisterTrainer.class);
         verify(trainerService).register(captor.capture());

@@ -18,13 +18,4 @@ public class SpringPasswordHasher implements PasswordHasher {
     public String hash(String rawPassword) {
         return passwordEncoder.encode(rawPassword);
     }
-
-    /** BCrypt reads the salt from the stored hash, hashes the given password with it and compares the results. */
-    @Override
-    public boolean matches(String rawPassword, String hash) {
-        if (rawPassword == null || hash == null) {
-            return false;
-        }
-        return passwordEncoder.matches(rawPassword, hash);
-    }
 }

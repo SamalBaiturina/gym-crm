@@ -17,9 +17,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
-import java.util.Base64;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,12 +37,10 @@ class TraineeProfileControllerTest extends ControllerTestBase {
 
     private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
     private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true);
-    private static final String JOHN_HEADER = "Basic " + Base64.getEncoder()
-            .encodeToString("John.Smith:secret12345".getBytes(StandardCharsets.UTF_8));
 
     @BeforeEach
     void setUp() {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
+        givenAccount(JOHN.username(),  Role.TRAINEE, true);
     }
 
     private static Trainee trainee(String firstName, boolean active) {
@@ -61,7 +57,7 @@ class TraineeProfileControllerTest extends ControllerTestBase {
     void getReturnsTheProfileWithTrainers() throws Exception {
         when(traineeService.getProfile(JOHN_USER)).thenReturn(new TraineeProfile(trainee("John", true), List.of(anna())));
 
-        mockMvc.perform(get("/trainees/John.Smith").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
+        mockMvc.perform(get("/trainees/John.Smith").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("John.Smith"))
                 .andExpect(jsonPath("$.firstName").value("John"))
@@ -80,7 +76,7 @@ class TraineeProfileControllerTest extends ControllerTestBase {
 
     @Test
     void getOfAnotherUserIs403() throws Exception {
-        mockMvc.perform(get("/trainees/Mike.Jones").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
+        mockMvc.perform(get("/trainees/Mike.Jones").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.type").value("FORBIDDEN"));
 
@@ -101,7 +97,7 @@ class TraineeProfileControllerTest extends ControllerTestBase {
                 .thenReturn(new TraineeProfile(trainee("Johnny", false), List.of()));
 
         mockMvc.perform(put("/trainees/John.Smith")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"firstName":"Johnny","lastName":"Smythe","dateOfBirth":"1999-05-05",
@@ -131,7 +127,7 @@ class TraineeProfileControllerTest extends ControllerTestBase {
     })
     void updateRejectsMissingRequiredFields(String body) throws Exception {
         mockMvc.perform(put("/trainees/John.Smith")
-                        .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -141,7 +137,7 @@ class TraineeProfileControllerTest extends ControllerTestBase {
 
     @Test
     void deleteRemovesTheCallersProfile() throws Exception {
-        mockMvc.perform(delete("/trainees/John.Smith").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
+        mockMvc.perform(delete("/trainees/John.Smith").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
                 .andExpect(status().isOk());
 
         verify(traineeService).delete(JOHN_USER);

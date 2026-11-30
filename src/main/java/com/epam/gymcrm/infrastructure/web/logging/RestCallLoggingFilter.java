@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * Logs one line per REST call: the method, the path, the status and the time. The level depends on
  * the status: INFO below 400, WARN for 4xx, ERROR for 5xx. The query string and the request and
  * response bodies (for an error that is the error message) can hold personal data, so they go to
- * a second line at DEBUG level only. Passwords are masked there. Headers are never logged,
+ * a second line at DEBUG level only. Passwords and tokens are masked there. Headers are never logged,
  * so the Authorization header cannot leak.
  * <p>
  * The request body is logged only if the application has read it: a request rejected earlier
@@ -42,7 +42,7 @@ public class RestCallLoggingFilter extends OncePerRequestFilter {
     private static final int MAX_CACHED_REQUEST_BYTES = 10_000;
     /** A password value is masked even if the cache limit cut it off before the closing quote. */
     private static final Pattern SECRET_FIELDS = Pattern.compile(
-            "(\"(?:password|newPassword)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\\\\?(?:\"|$)");
+            "(\"(?:password|newPassword|oldPassword|token)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\\\\?(?:\"|$)");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -60,7 +60,7 @@ public class RestCallLoggingFilter extends OncePerRequestFilter {
         }
     }
 
-    /** Replaces the value of the password fields in a JSON text with "***", also when the value is cut off. */
+    /** Replaces the value of the password and token fields in a JSON text with "***", also when the value is cut off. */
     public static String mask(String json) {
         return SECRET_FIELDS.matcher(json).replaceAll("$1\"***\"");
     }

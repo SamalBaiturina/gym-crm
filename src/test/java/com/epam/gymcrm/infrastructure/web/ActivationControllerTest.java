@@ -10,12 +10,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
-
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -28,19 +24,14 @@ class ActivationControllerTest extends ControllerTestBase {
 
     @BeforeEach
     void setUp() {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
-        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true));
-    }
-
-    private static String basic(Credentials credentials) {
-        String raw = credentials.username() + ":" + credentials.password();
-        return "Basic " + Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+        givenAccount(JOHN.username(),  Role.TRAINEE, true);
+        givenAccount(ANNA.username(),  Role.TRAINER, true);
     }
 
     @Test
     void traineeIsToggled() throws Exception {
         mockMvc.perform(patch("/trainees/John.Smith/active")
-                        .header(HttpHeaders.AUTHORIZATION, basic(JOHN))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\":false}"))
                 .andExpect(status().isOk());
@@ -51,7 +42,7 @@ class ActivationControllerTest extends ControllerTestBase {
     @Test
     void traineeIsToggledAgain() throws Exception {
         mockMvc.perform(patch("/trainees/John.Smith/active")
-                        .header(HttpHeaders.AUTHORIZATION, basic(JOHN))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\":true}"))
                 .andExpect(status().isOk());
@@ -62,7 +53,7 @@ class ActivationControllerTest extends ControllerTestBase {
     @Test
     void trainerIsToggled() throws Exception {
         mockMvc.perform(patch("/trainers/Anna.Brown/active")
-                        .header(HttpHeaders.AUTHORIZATION, basic(ANNA))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\":false}"))
                 .andExpect(status().isOk());
@@ -74,7 +65,7 @@ class ActivationControllerTest extends ControllerTestBase {
     @ValueSource(strings = {"{}", "{\"isActive\":null}", "{\"isActive\":\"maybe\"}", "not json"})
     void invalidBodiesAreRejected(String body) throws Exception {
         mockMvc.perform(patch("/trainees/John.Smith/active")
-                        .header(HttpHeaders.AUTHORIZATION, basic(JOHN))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -85,7 +76,7 @@ class ActivationControllerTest extends ControllerTestBase {
     @Test
     void anotherUsersProfileCannotBeChanged() throws Exception {
         mockMvc.perform(patch("/trainees/Mike.Jones/active")
-                        .header(HttpHeaders.AUTHORIZATION, basic(JOHN))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"isActive\":false}"))
                 .andExpect(status().isForbidden());

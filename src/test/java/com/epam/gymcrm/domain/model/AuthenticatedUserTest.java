@@ -37,4 +37,9 @@ class AuthenticatedUserTest {
 
         assertEquals("This operation is available only to a trainer", e.getMessage());
     }
+
+    @Test
+    void theNameOfThePrincipalIsTheUsername() {
+        assertEquals("John.Smith", trainee.getName());
+    }
 }

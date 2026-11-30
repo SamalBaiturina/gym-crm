@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * The two logging filters together with the real controllers, the interceptor and the error handler;
+ * The two logging filters together with the real controllers, the Spring Security chain     and the error handler;
  * the services are mocks. {@code @WebMvcTest} adds the filters from their beans, so the test does not add them by hand.
  */
 class LoggingIntegrationTest extends ControllerTestBase {
@@ -63,6 +63,7 @@ class LoggingIntegrationTest extends ControllerTestBase {
             List<String> details = logs.messages(Level.DEBUG);
             assertEquals(1, details.size());
             assertTrue(details.get(0).contains("\"password\":\"***\""));
+            assertTrue(details.get(0).contains("\"token\":\"***\""));
             assertFalse(details.get(0).contains("secret12345"));
         }
     }

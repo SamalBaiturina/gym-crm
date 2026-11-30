@@ -6,7 +6,6 @@ import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.TrainingDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -130,24 +129,16 @@ class UsageMetricsReportingTest {
 
         verifyNoInteractions(usageMetrics);
     }
-
     @Test
-    void aWrongPasswordReportsAnAuthenticationFailure() {
-        when(traineeDao.findByUsername("John.Smith")).thenReturn(Optional.of(trainee()));
-        when(trainerDao.findByUsername("John.Smith")).thenReturn(Optional.empty());
-
-        assertThrows(AuthenticationException.class,
-                () -> authenticationService.authenticateAndLoad(new Credentials("John.Smith", "wrong")));
+    void aRejectedPasswordReportsAnAuthenticationFailure() {
+        authenticationService.passwordRejected("John.Smith");
 
         verify(usageMetrics).authenticationFailed();
     }
 
     @Test
-    void aSuccessfulLoginIsNotAFailure() {
-        when(traineeDao.findByUsername("John.Smith")).thenReturn(Optional.of(trainee()));
-        when(passwordHasher.matches("secret", "secret")).thenReturn(true);
-
-        authenticationService.authenticateAndLoad(new Credentials("John.Smith", "secret"));
+    void anAcceptedPasswordIsNotAFailure() {
+        authenticationService.passwordAccepted("John.Smith");
 
         verify(usageMetrics, never()).authenticationFailed();
     }

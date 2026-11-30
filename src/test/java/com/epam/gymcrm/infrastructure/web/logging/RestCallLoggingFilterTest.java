@@ -162,4 +162,11 @@ class RestCallLoggingFilterTest {
         }
         assertEquals("{\"status\":\"UP\"}", response.getContentAsString());
     }
+
+    @Test
+    void maskHidesTheOldPasswordAndTheToken() {
+        assertEquals("{\"oldPassword\":\"***\",\"newPassword\":\"***\"}",
+                RestCallLoggingFilter.mask("{\"oldPassword\":\"a\",\"newPassword\":\"b\"}"));
+        assertEquals("{\"token\":\"***\"}", RestCallLoggingFilter.mask("{\"token\":\"eyJhbGciOi.x.y\"}"));
+    }
 }
