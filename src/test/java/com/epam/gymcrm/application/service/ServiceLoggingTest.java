@@ -41,7 +41,7 @@ class ServiceLoggingTest {
 
     private static final Credentials TRAINER = new Credentials("Anna.Brown", "secret");
     private static final AuthenticatedUser TRAINEE =
-            new AuthenticatedUser(new Credentials("John.Smith", "secret"), Role.TRAINEE, true);
+            new AuthenticatedUser("John.Smith",  Role.TRAINEE, true);
     private static final LocalDate DATE = LocalDate.of(2026, 1, 10);
 
     @Mock

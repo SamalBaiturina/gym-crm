@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 class TraineeProfileServiceTest {
 
     private static final Credentials CREDENTIALS = new Credentials("John.Smith", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINEE, true);
+    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINEE, true);
 
     @Mock
     private TraineeDao traineeDao;
@@ -72,7 +72,7 @@ class TraineeProfileServiceTest {
 
     @Test
     void getProfileOfTrainerUserIsForbidden() {
-        AuthenticatedUser trainerUser = new AuthenticatedUser(CREDENTIALS, Role.TRAINER, true);
+        AuthenticatedUser trainerUser = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINER, true);
 
         assertThrows(ForbiddenOperationException.class, () -> service.getProfile(trainerUser));
         verifyNoInteractions(traineeDao, trainerDao);

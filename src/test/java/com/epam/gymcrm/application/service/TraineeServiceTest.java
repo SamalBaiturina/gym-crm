@@ -41,8 +41,8 @@ import static org.mockito.Mockito.when;
 class TraineeServiceTest {
 
     private static final Credentials CREDENTIALS = new Credentials("John.Smith", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINEE, true);
-    private static final AuthenticatedUser TRAINER_USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINER, true);
+    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINEE, true);
+    private static final AuthenticatedUser TRAINER_USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINER, true);
 
     @Mock
     private TraineeDao traineeDao;

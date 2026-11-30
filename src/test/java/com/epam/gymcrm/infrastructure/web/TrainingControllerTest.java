@@ -37,8 +37,8 @@ class TrainingControllerTest extends ControllerTestBase {
 
     private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
     private static final Credentials ANNA = new Credentials("Anna.Brown", "secret12345");
-    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN, Role.TRAINEE, true);
-    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA, Role.TRAINER, true);
+    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true);
+    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true);
     private static final Credentials MIKE = new Credentials("Mike.Jones", "secret12345");
 
     private static final String ADD_BODY = """
@@ -53,9 +53,9 @@ class TrainingControllerTest extends ControllerTestBase {
 
     @BeforeEach
     void setUp() {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
-        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA, Role.TRAINER, true));
-        when(authenticationService.authenticateAndLoad(MIKE)).thenReturn(new AuthenticatedUser(MIKE, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true));
+        when(authenticationService.authenticateAndLoad(MIKE)).thenReturn(new AuthenticatedUser(MIKE.username(),  Role.TRAINEE, true));
     }
 
     private static String basic(Credentials credentials) {

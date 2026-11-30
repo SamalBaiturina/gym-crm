@@ -54,16 +54,18 @@ public class AuthenticationService {
 
     /**
      * Finds out who is calling in one pass: looks the user up by username (the trainees first, then the
-     * trainers), checks the password and returns the role and the active flag together with the credentials.
+     * trainers), checks the password and returns the username, the role and the active flag.
      *
      * @throws AuthenticationException if there is no such user or the password is wrong
      */
     @Transactional(readOnly = true)
     public AuthenticatedUser authenticateAndLoad(Credentials credentials) {
         return find(traineeDao, credentials)
-                .map(trainee -> new AuthenticatedUser(credentials, Role.TRAINEE, trainee.user().isActive()))
+                .map(trainee -> new AuthenticatedUser(credentials.username(), Role.TRAINEE,
+                        trainee.user().isActive()))
                 .or(() -> find(trainerDao, credentials)
-                        .map(trainer -> new AuthenticatedUser(credentials, Role.TRAINER, trainer.user().isActive())))
+                        .map(trainer -> new AuthenticatedUser(credentials.username(), Role.TRAINER,
+                                trainer.user().isActive())))
                 .orElseThrow(() -> {
                     log.warn("Authentication failed for username={}", credentials.username());
                     usageMetrics.authenticationFailed();

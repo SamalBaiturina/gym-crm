@@ -48,7 +48,7 @@ class LoginControllerTest extends ControllerTestBase {
 
     @Test
     void loginReturns200ForValidCredentials() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
 
         mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, JOHN_HEADER))
                 .andExpect(status().isOk());
@@ -57,7 +57,7 @@ class LoginControllerTest extends ControllerTestBase {
     @Test
     void passwordMayContainAColon() throws Exception {
         Credentials withColon = new Credentials("John.Smith", "pa:ss");
-        when(authenticationService.authenticateAndLoad(withColon)).thenReturn(new AuthenticatedUser(withColon, Role.TRAINER, true));
+        when(authenticationService.authenticateAndLoad(withColon)).thenReturn(new AuthenticatedUser(withColon.username(),  Role.TRAINER, true));
 
         mockMvc.perform(get("/login").header(HttpHeaders.AUTHORIZATION, basic("John.Smith", "pa:ss")))
                 .andExpect(status().isOk());
@@ -94,7 +94,7 @@ class LoginControllerTest extends ControllerTestBase {
 
     @Test
     void changePasswordOfTraineeGoesToTraineeService() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
 
         mockMvc.perform(put("/login")
                         .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
@@ -102,13 +102,13 @@ class LoginControllerTest extends ControllerTestBase {
                         .content("{\"newPassword\":\"newSecret1\"}"))
                 .andExpect(status().isOk());
 
-        verify(traineeService).changePassword(new AuthenticatedUser(JOHN, Role.TRAINEE, true), "newSecret1");
+        verify(traineeService).changePassword(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true), "newSecret1");
         verifyNoInteractions(trainerService);
     }
 
     @Test
     void changePasswordOfTrainerGoesToTrainerService() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINER, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINER, true));
 
         mockMvc.perform(put("/login")
                         .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)
@@ -116,13 +116,13 @@ class LoginControllerTest extends ControllerTestBase {
                         .content("{\"newPassword\":\"newSecret1\"}"))
                 .andExpect(status().isOk());
 
-        verify(trainerService).changePassword(new AuthenticatedUser(JOHN, Role.TRAINER, true), "newSecret1");
+        verify(trainerService).changePassword(new AuthenticatedUser(JOHN.username(),  Role.TRAINER, true), "newSecret1");
         verifyNoInteractions(traineeService);
     }
 
     @Test
     void changePasswordRejectsBlankNewPassword() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
 
         mockMvc.perform(put("/login")
                         .header(HttpHeaders.AUTHORIZATION, JOHN_HEADER)

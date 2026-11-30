@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 class TrainerProfileServiceTest {
 
     private static final Credentials CREDENTIALS = new Credentials("Anna.Brown", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINER, true);
+    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINER, true);
 
     @Mock
     private TrainerDao trainerDao;

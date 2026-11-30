@@ -31,13 +31,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TrainerProfileControllerTest extends ControllerTestBase {
 
     private static final Credentials ANNA = new Credentials("Anna.Brown", "secret12345");
-    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA, Role.TRAINER, true);
+    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true);
     private static final String ANNA_HEADER = "Basic " + Base64.getEncoder()
             .encodeToString("Anna.Brown:secret12345".getBytes(StandardCharsets.UTF_8));
 
     @BeforeEach
     void setUp() {
-        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA, Role.TRAINER, true));
+        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true));
     }
 
     private static Trainer trainer(String firstName, boolean active) {

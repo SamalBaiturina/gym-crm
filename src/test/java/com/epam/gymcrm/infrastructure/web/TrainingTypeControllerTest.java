@@ -25,7 +25,7 @@ class TrainingTypeControllerTest extends ControllerTestBase {
 
     @Test
     void listReturnsTypesWithIdAndName() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
         when(trainingTypeService.getAll())
                 .thenReturn(List.of(new TrainingType(1L, "FITNESS"), new TrainingType(2L, "YOGA")));
 

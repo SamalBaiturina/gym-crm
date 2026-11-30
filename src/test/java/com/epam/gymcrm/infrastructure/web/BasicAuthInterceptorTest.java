@@ -84,19 +84,19 @@ class BasicAuthInterceptorTest {
 
     @Test
     void validCredentialsAreStoredInTheRequest() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINER, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINER, true));
         MockHttpServletRequest request = requestFrom("John.Smith", "secret12345");
 
         assertTrue(interceptor.preHandle(request, response, handler("secured")));
 
         AuthenticatedUser user = (AuthenticatedUser) request.getAttribute(BasicAuthInterceptor.AUTHENTICATED_USER);
-        assertEquals(JOHN, user.credentials());
+        assertEquals("John.Smith", user.username());
         assertEquals(Role.TRAINER, user.role());
     }
 
     @Test
     void ownUsernameInThePathIsAllowed() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
         MockHttpServletRequest request = requestFrom("John.Smith", "secret12345");
         request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("username", "John.Smith"));
 
@@ -105,7 +105,7 @@ class BasicAuthInterceptorTest {
 
     @Test
     void anotherUsernameInThePathIsForbidden() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, true));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true));
         MockHttpServletRequest request = requestFrom("John.Smith", "secret12345");
         request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("username", "Anna.Brown"));
         HandlerMethod handler = handler("secured");
@@ -125,7 +125,7 @@ class BasicAuthInterceptorTest {
 
     @Test
     void deactivatedUserIsForbidden() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, false));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, false));
         MockHttpServletRequest request = requestFrom("John.Smith", "secret12345");
         HandlerMethod handler = handler("secured");
 
@@ -134,7 +134,7 @@ class BasicAuthInterceptorTest {
 
     @Test
     void deactivatedUserCanCallReactivation() throws Exception {
-        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN, Role.TRAINEE, false));
+        when(authenticationService.authenticateAndLoad(JOHN)).thenReturn(new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, false));
         MockHttpServletRequest request = requestFrom("John.Smith", "secret12345");
 
         assertTrue(interceptor.preHandle(request, response, handler("reactivation")));

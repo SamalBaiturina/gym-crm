@@ -59,7 +59,7 @@ class AuthenticationServiceRoleTest {
         AuthenticatedUser user = service.authenticateAndLoad(new Credentials("John.Smith", "secret"));
 
         assertEquals(Role.TRAINEE, user.role());
-        assertEquals("John.Smith", user.credentials().username());
+        assertEquals("John.Smith", user.username());
         verifyNoInteractions(trainerDao);
     }
 

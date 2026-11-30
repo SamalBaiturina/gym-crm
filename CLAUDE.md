@@ -64,7 +64,7 @@ Rules:
    Both filters are `@Component` beans; `@Order` keeps this sequence.
 3. `BasicAuthInterceptor` authenticates the caller once through `AuthenticationService.authenticateAndLoad`,
    then checks the active flag and the `{username}` path variable, and stores an `AuthenticatedUser`
-   (credentials, role, active flag) in the request.
+   (username, role, active flag; no password) in the request.
 4. The controller passes the `AuthenticatedUser` to a service.
 
 - Every endpoint requires authentication, except those marked `@PublicEndpoint` (trainee and trainer registration).
