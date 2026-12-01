@@ -59,7 +59,7 @@ class LoginControllerTest extends ControllerTestBase {
                 .andReturn().getResponse().getContentAsString();
 
         String token = JsonPath.read(response, "$.token");
-        assertEquals("John.Smith", jwtService.parseUsername(token));
+        assertEquals("John.Smith", jwtService.parse(token).getSubject());
     }
 
     @Test

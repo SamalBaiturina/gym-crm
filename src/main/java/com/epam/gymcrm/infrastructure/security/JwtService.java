@@ -4,6 +4,7 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -69,11 +70,12 @@ public class JwtService {
     }
 
     /**
-     * Checks the token and returns the username it was issued for.
+     * Checks the token and returns it with its claims: the username ({@code getSubject()}), the id ({@code getId()})
+     * and the expiry time ({@code getExpiresAt()}).
      *
      * @throws JwtException if the token is malformed, signed with another key, expired or from another issuer
      */
-    public String parseUsername(String token) {
-        return decoder.decode(token).getSubject();
+    public Jwt parse(String token) {
+        return decoder.decode(token);
     }
 }

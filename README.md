@@ -23,7 +23,7 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
-- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
+- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
@@ -209,6 +209,10 @@ Authorization: Bearer <token>
 - The user can work only with his own data: for `/trainees/{username}` and `/trainers/{username}` the username in the path must be the one from the token, otherwise `403`.
   A training can be added only by its trainee or its trainer.
 - The application keeps no session: every request is checked by its token alone.
+- Logout: `POST /logout` with the token answers `204` and revokes that token: from then on it gets `401`, although it has not expired.
+  The application remembers only the id (`jti`) of a revoked token, and only until the token would expire anyway.
+  Other tokens of the same user (for example on another device) keep working. Without a valid token the logout answers `401`.
+  Revoked tokens are kept in memory: after a restart they are accepted again until they expire (at most 30 minutes).
 
 ### Endpoints
 
@@ -218,19 +222,20 @@ Authorization: Bearer <token>
 | 2 | `POST /trainers` | Register a trainer (`specializationId` is a training type id), returns `{username, password, token}` | no |
 | 3 | `POST /login` | Log in, body `{"username": "...", "password": "..."}`, returns `{token}` | no |
 | 4 | `PUT /login` | Change the password, body `{"oldPassword": "...", "newPassword": "..."}` | yes |
-| 5 | `GET /trainees/{username}` | Trainee profile with his trainers | yes |
-| 6 | `PUT /trainees/{username}` | Update the trainee profile | yes |
-| 7 | `DELETE /trainees/{username}` | Delete the trainee (hard delete, his trainings are deleted too) | yes |
-| 8 | `GET /trainers/{username}` | Trainer profile with his trainees | yes |
-| 9 | `PUT /trainers/{username}` | Update the trainer profile (the specialization is not changed) | yes |
-| 10 | `GET /trainees/{username}/not-assigned-trainers` | Active trainers that are not assigned to the trainee | yes |
-| 11 | `PUT /trainees/{username}/trainers` | Replace the trainee's trainers, body `{"trainers": [{"username": "..."}]}` | yes |
-| 12 | `GET /trainees/{username}/trainings` | Trainee's trainings, filters: `periodFrom`, `periodTo` (`yyyy-MM-dd`), `trainerName`, `trainingType` | yes |
-| 13 | `GET /trainers/{username}/trainings` | Trainer's trainings, filters: `periodFrom`, `periodTo`, `traineeName` | yes |
-| 14 | `POST /trainings` | Add a training | yes |
-| 15 | `PATCH /trainees/{username}/active` | Switch the trainee's active flag on every call, body `{"isActive": true}` (required) | yes |
-| 16 | `PATCH /trainers/{username}/active` | Switch the trainer's active flag on every call, body `{"isActive": true}` (required) | yes |
-| 17 | `GET /training-types` | All training types | yes |
+| 5 | `POST /logout` | Log out: the token of the request stops working, `204` | yes |
+| 6 | `GET /trainees/{username}` | Trainee profile with his trainers | yes |
+| 7 | `PUT /trainees/{username}` | Update the trainee profile | yes |
+| 8 | `DELETE /trainees/{username}` | Delete the trainee (hard delete, his trainings are deleted too) | yes |
+| 9 | `GET /trainers/{username}` | Trainer profile with his trainees | yes |
+| 10 | `PUT /trainers/{username}` | Update the trainer profile (the specialization is not changed) | yes |
+| 11 | `GET /trainees/{username}/not-assigned-trainers` | Active trainers that are not assigned to the trainee | yes |
+| 12 | `PUT /trainees/{username}/trainers` | Replace the trainee's trainers, body `{"trainers": [{"username": "..."}]}` | yes |
+| 13 | `GET /trainees/{username}/trainings` | Trainee's trainings, filters: `periodFrom`, `periodTo` (`yyyy-MM-dd`), `trainerName`, `trainingType` | yes |
+| 14 | `GET /trainers/{username}/trainings` | Trainer's trainings, filters: `periodFrom`, `periodTo`, `traineeName` | yes |
+| 15 | `POST /trainings` | Add a training | yes |
+| 16 | `PATCH /trainees/{username}/active` | Switch the trainee's active flag on every call, body `{"isActive": true}` (required) | yes |
+| 17 | `PATCH /trainers/{username}/active` | Switch the trainer's active flag on every call, body `{"isActive": true}` (required) | yes |
+| 18 | `GET /training-types` | All training types | yes |
 
 Notes:
 
@@ -276,6 +281,9 @@ curl -H "Authorization: Bearer $TOKEN" "localhost:8080/trainees/John.Smith/train
 # change the password
 curl -H "Authorization: Bearer $TOKEN" -X PUT localhost:8080/login -H "Content-Type: application/json" \
   -d '{"oldPassword":"PASSWORD","newPassword":"NEW_PASSWORD"}'
+
+# log out; the same token now gets 401
+curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/logout
 ```
 
 ### Errors
@@ -323,6 +331,7 @@ mvn clean test
 - Service tests use Mockito mocks.
 - Controller tests use `@WebMvcTest`: the real controllers, the Spring Security chain with real tokens, the filters and the exception handler, with mocked services.
 - `SecurityRulesTest` checks the access rules: no token, a broken, foreign or expired token, another user's data, a deactivated account.
+- `LogoutTest` checks that a logged-out token gets `401`, while another token of the same user still works.
 - `LoginAttemptServiceTest` checks the brute-force rules with a test clock: the block after the third failure, its end after 5 minutes, the reset after a success.
 - `JwtServiceTest` checks that tokens carry the username and that changed, foreign and expired tokens are rejected.
 - DAO tests use `@DataJpaTest` on in-memory H2.

@@ -10,8 +10,10 @@ import com.epam.gymcrm.application.service.UserAccount;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.infrastructure.security.AccountUserDetailsService;
 import com.epam.gymcrm.infrastructure.security.JsonSecurityErrorHandler;
+import com.epam.gymcrm.infrastructure.security.JwtLogoutHandler;
 import com.epam.gymcrm.infrastructure.security.JwtService;
 import com.epam.gymcrm.infrastructure.security.PasswordEncoderConfig;
+import com.epam.gymcrm.infrastructure.security.RevokedTokenStore;
 import com.epam.gymcrm.infrastructure.security.SecurityConfig;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -31,7 +33,8 @@ import static org.mockito.Mockito.when;
  */
 @WebMvcTest
 @Import({SecurityConfig.class, JwtService.class, AccountUserDetailsService.class,
-        JsonSecurityErrorHandler.class, PasswordEncoderConfig.class})
+        JsonSecurityErrorHandler.class, PasswordEncoderConfig.class,
+        RevokedTokenStore.class, JwtLogoutHandler.class})
 abstract class ControllerTestBase {
 
     @Autowired

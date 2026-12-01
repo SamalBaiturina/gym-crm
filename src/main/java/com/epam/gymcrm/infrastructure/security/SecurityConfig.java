@@ -18,13 +18,16 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.expression.WebExpressionAuthorizationManager;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.logout.LogoutFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 /**
  * Spring Security setup of the REST API: stateless authentication with JWT.
  * <ul>
  *   <li>Public: registration of trainees and trainers, login, and the Actuator health, info and prometheus
  *       endpoints.</li>
+ *   <li>{@code POST /logout}: handled by the Spring Security logout filter before the access rules; it revokes
+ *       the token of the request, see {@link JwtLogoutHandler}.</li>
  *   <li>{@code /trainees/{username}/...} and {@code /trainers/{username}/...}: only the owner of the username and
  *       only with an active account, except the activation endpoint, which a deactivated owner may call.</li>
  *   <li>Everything else: any logged-in user with an active account.</li>
@@ -44,13 +47,19 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService,
                                                    AccountUserDetailsService userDetailsService,
+                                                   RevokedTokenStore revokedTokens,
+                                                   JwtLogoutHandler logoutHandler,
                                                    JsonSecurityErrorHandler errorHandler) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
-                .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // only POST: without CSRF Spring would log out on a GET too, and a GET must not change anything
+                .logout(logout -> logout
+                        .logoutRequestMatcher(PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/logout"))
+                        .addLogoutHandler(logoutHandler)
+                        .logoutSuccessHandler(logoutHandler))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/trainees", "/trainers", "/login").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
@@ -63,8 +72,9 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(errorHandler)
                         .accessDeniedHandler(errorHandler))
-                .addFilterBefore(new JwtAuthenticationFilter(jwtService, userDetailsService),
-                        UsernamePasswordAuthenticationFilter.class)
+                // before the logout filter, so that the logout knows the caller and his token
+                .addFilterBefore(new JwtAuthenticationFilter(jwtService, userDetailsService, revokedTokens),
+                        LogoutFilter.class)
                 .build();
     }
 

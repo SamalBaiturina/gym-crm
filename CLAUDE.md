@@ -51,7 +51,7 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
-| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`) |
+| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`) |
 
 Rules:
 
@@ -67,10 +67,13 @@ Rules:
    Both filters are `@Component` beans; `@Order` keeps this sequence, and both run before the Spring Security chain,
    so rejected requests are logged and carry a transaction id too.
 3. The Spring Security filter chain (`SecurityConfig`, stateless, no session, no CSRF):
-   `JwtAuthenticationFilter` reads `Authorization: Bearer <token>`, checks the token with `JwtService`,
+   `JwtAuthenticationFilter` (placed before `LogoutFilter`) reads `Authorization: Bearer <token>`, checks the token with `JwtService`,
+   rejects a token revoked by a logout (`RevokedTokenStore`),
    loads the account through `AccountUserDetailsService` and puts an `AuthenticatedUser` (username, role, active flag; no password)
-   into the `SecurityContext` as the principal. Without a valid token the request stays anonymous.
+   into the `SecurityContext` as the principal; the verified `Jwt` is the credentials. Without a valid token the request stays anonymous.
    It is created inside `SecurityConfig` and is not a bean, so Spring Boot does not register it in the servlet container a second time.
+   `LogoutFilter` handles `POST /logout` before the access rules: `JwtLogoutHandler` revokes the `jti` of the request's token
+   until its expiry and answers 204, or 401 without a valid token. Only that token is revoked; the store is in memory.
 4. `AuthorizationFilter` applies the rules of `SecurityConfig`; rejected requests get JSON from `JsonSecurityErrorHandler`
    (401 without a valid token, 403 without the right).
 5. The controller receives the caller with `@AuthenticationPrincipal AuthenticatedUser` and passes him to a service.

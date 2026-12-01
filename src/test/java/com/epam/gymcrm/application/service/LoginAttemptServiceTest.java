@@ -2,13 +2,11 @@ package com.epam.gymcrm.application.service;
 
 import ch.qos.logback.classic.Level;
 import com.epam.gymcrm.support.LogCapture;
+import com.epam.gymcrm.support.TestClock;
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -95,35 +93,6 @@ class LoginAttemptServiceTest {
             List<String> warnings = logs.messages(Level.WARN);
             assertEquals(1, warnings.size());
             assertTrue(warnings.get(0).contains("username=John.Smith"));
-        }
-    }
-
-    /** A clock that stands still until the test moves it. */
-    private static final class TestClock extends Clock {
-
-        private Instant now;
-
-        TestClock(Instant now) {
-            this.now = now;
-        }
-
-        void advance(Duration duration) {
-            now = now.plus(duration);
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
         }
     }
 }
