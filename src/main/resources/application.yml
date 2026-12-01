@@ -38,3 +38,6 @@ gymcrm:
     secret: ${JWT_SECRET}
     # how long a token is valid after login or registration
     expiration: 30m
+  cors:
+    # web pages (scheme://host:port) that may call the API from a browser, comma-separated
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

@@ -23,7 +23,7 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
-- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
+- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
@@ -142,6 +142,8 @@ settings in `src/main/resources` (`application-local.yml`, `application-dev.yml`
 Create the database of the environment and run the schema script against it (see Database).
 The JWT secret comes from `JWT_SECRET` (at least 32 bytes). Only `local` has a default secret, meant for development;
 `dev`, `stg` and `prod` do not start without it.
+The web pages allowed to call the API from a browser come from `CORS_ALLOWED_ORIGINS` (comma-separated, see CORS);
+the default is `http://localhost:3000`, a front end running locally.
 Passwords are read from environment variables and are never committed. Only `local` has a default password;
 `dev`, `stg` and `prod` have none: set `DB_PASSWORD`, otherwise the database rejects the connection and the application
 does not start, so a misconfigured deployment fails at once.
@@ -213,6 +215,18 @@ Authorization: Bearer <token>
   The application remembers only the id (`jti`) of a revoked token, and only until the token would expire anyway.
   Other tokens of the same user (for example on another device) keep working. Without a valid token the logout answers `401`.
   Revoked tokens are kept in memory: after a restart they are accepted again until they expire (at most 30 minutes).
+
+### CORS
+
+A browser lets a web page call an API on another origin (scheme, host and port) only if the API allows it.
+The allowed origins are set in `gymcrm.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`, default `http://localhost:3000`).
+
+- Allowed methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`; allowed request headers: `Authorization`, `Content-Type`, `X-Transaction-Id`.
+- The page may read the response headers `X-Transaction-Id`, `Retry-After` and `WWW-Authenticate`.
+- No cookies are used (the token travels in the `Authorization` header), so credentials are not allowed.
+- The browser's preflight request (`OPTIONS`) is answered before authentication, so it needs no token;
+  the answer is cached by the browser for an hour. A preflight from another origin gets `403`.
+- Error responses (401, 403, 429) carry the CORS headers too, so the page can read them.
 
 ### Endpoints
 
@@ -331,6 +345,7 @@ mvn clean test
 - Service tests use Mockito mocks.
 - Controller tests use `@WebMvcTest`: the real controllers, the Spring Security chain with real tokens, the filters and the exception handler, with mocked services.
 - `SecurityRulesTest` checks the access rules: no token, a broken, foreign or expired token, another user's data, a deactivated account.
+- `CorsTest` checks the preflight from an allowed and from a foreign origin and the CORS headers on normal and error responses.
 - `LogoutTest` checks that a logged-out token gets `401`, while another token of the same user still works.
 - `LoginAttemptServiceTest` checks the brute-force rules with a test clock: the block after the third failure, its end after 5 minutes, the reset after a success.
 - `JwtServiceTest` checks that tokens carry the username and that changed, foreign and expired tokens are rejected.

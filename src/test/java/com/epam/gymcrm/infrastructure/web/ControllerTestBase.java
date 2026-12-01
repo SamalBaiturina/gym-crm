@@ -9,6 +9,7 @@ import com.epam.gymcrm.application.service.TrainingTypeService;
 import com.epam.gymcrm.application.service.UserAccount;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.infrastructure.security.AccountUserDetailsService;
+import com.epam.gymcrm.infrastructure.security.CorsConfig;
 import com.epam.gymcrm.infrastructure.security.JsonSecurityErrorHandler;
 import com.epam.gymcrm.infrastructure.security.JwtLogoutHandler;
 import com.epam.gymcrm.infrastructure.security.JwtService;
@@ -34,7 +35,7 @@ import static org.mockito.Mockito.when;
 @WebMvcTest
 @Import({SecurityConfig.class, JwtService.class, AccountUserDetailsService.class,
         JsonSecurityErrorHandler.class, PasswordEncoderConfig.class,
-        RevokedTokenStore.class, JwtLogoutHandler.class})
+        RevokedTokenStore.class, JwtLogoutHandler.class, CorsConfig.class})
 abstract class ControllerTestBase {
 
     @Autowired

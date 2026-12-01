@@ -11,6 +11,7 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.DefaultAuthenticationEventPublisher;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -24,6 +25,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 /**
  * Spring Security setup of the REST API: stateless authentication with JWT.
  * <ul>
+ *   <li>CORS: the browser's preflight is answered before authentication, see {@link CorsConfig}.</li>
  *   <li>Public: registration of trainees and trainers, login, and the Actuator health, info and prometheus
  *       endpoints.</li>
  *   <li>{@code POST /logout}: handled by the Spring Security logout filter before the access rules; it revokes
@@ -51,6 +53,9 @@ public class SecurityConfig {
                                                    JwtLogoutHandler logoutHandler,
                                                    JsonSecurityErrorHandler errorHandler) throws Exception {
         return http
+                // CORS rules from the corsConfigurationSource bean of CorsConfig
+                .cors(Customizer.withDefaults())
+                .csrf(AbstractHttpConfigurer::disable)
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
