@@ -3,6 +3,7 @@ package com.epam.gymcrm.infrastructure.web;
 import com.epam.gymcrm.application.service.UserAccount;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
 import com.epam.gymcrm.domain.model.Role;
+import com.epam.gymcrm.infrastructure.security.LoginBlockedException;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,12 +11,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.Duration;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -36,8 +40,7 @@ class LoginControllerTest extends ControllerTestBase {
 
     /** An account whose stored hash really belongs to PASSWORD, so the real password check can pass. */
     private void givenAccountWithPassword(String username, Role role, boolean active) {
-        when(authenticationService.findAccount(username)).thenReturn(Optional.of(
-                new UserAccount(username, passwordEncoder.encode(PASSWORD), role, active)));
+        givenAccount(new UserAccount(username, passwordEncoder.encode(PASSWORD), role, active));
     }
 
     private static String loginBody(String username, String password) {
@@ -60,6 +63,7 @@ class LoginControllerTest extends ControllerTestBase {
 
         String token = JsonPath.read(response, "$.token");
         assertEquals("John.Smith", jwtService.parse(token).getSubject());
+        assertEquals(Role.TRAINEE, jwtService.role(jwtService.parse(token)));
     }
 
     @Test
@@ -107,7 +111,7 @@ class LoginControllerTest extends ControllerTestBase {
     }
 
     @Test
-    void changePasswordOfATraineeChecksTheOldPasswordAndGoesToTheTraineeService() throws Exception {
+    void changePasswordPassesTheCallerAndBothPasswordsToTheService() throws Exception {
         givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
 
         mockMvc.perform(put("/login")
@@ -116,12 +120,12 @@ class LoginControllerTest extends ControllerTestBase {
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isOk());
 
-        verify(traineeService).changePassword(new AuthenticatedUser("John.Smith", Role.TRAINEE, true), "newSecret1");
-        verifyNoInteractions(trainerService);
+        verify(accountService).changePassword(
+                new AuthenticatedUser("John.Smith", Role.TRAINEE, true), PASSWORD, "newSecret1");
     }
 
     @Test
-    void changePasswordOfATrainerGoesToTheTrainerService() throws Exception {
+    void changePasswordOfATrainerPassesTheTrainer() throws Exception {
         givenAccountWithPassword("Anna.Brown", Role.TRAINER, true);
 
         mockMvc.perform(put("/login")
@@ -130,21 +134,22 @@ class LoginControllerTest extends ControllerTestBase {
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isOk());
 
-        verify(trainerService).changePassword(new AuthenticatedUser("Anna.Brown", Role.TRAINER, true), "newSecret1");
-        verifyNoInteractions(traineeService);
+        verify(accountService).changePassword(
+                new AuthenticatedUser("Anna.Brown", Role.TRAINER, true), PASSWORD, "newSecret1");
     }
 
     @Test
     void changePasswordWithAWrongOldPasswordIs401() throws Exception {
         givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
+        doThrow(new BadCredentialsException("Bad credentials"))
+                .when(accountService).changePassword(any(), any(), any());
 
         mockMvc.perform(put("/login")
                         .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(changeBody("wrong", "newSecret1")))
-                .andExpect(status().isUnauthorized());
-
-        verifyNoInteractions(traineeService, trainerService);
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.details[0]").value("Invalid username or password"));
     }
 
     @ParameterizedTest
@@ -159,7 +164,7 @@ class LoginControllerTest extends ControllerTestBase {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("VALIDATION_ERROR"));
 
-        verifyNoInteractions(traineeService, trainerService);
+        verifyNoInteractions(accountService);
     }
 
     @Test
@@ -169,7 +174,7 @@ class LoginControllerTest extends ControllerTestBase {
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isUnauthorized());
 
-        verifyNoInteractions(traineeService, trainerService);
+        verifyNoInteractions(accountService);
     }
 
     @Test
@@ -182,7 +187,7 @@ class LoginControllerTest extends ControllerTestBase {
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(traineeService, trainerService);
+        verifyNoInteractions(accountService);
     }
 
     @Test
@@ -201,17 +206,17 @@ class LoginControllerTest extends ControllerTestBase {
     }
 
     @Test
-    void aBlockedUserCannotChangeThePasswordEvenWithTheRightOldPassword() throws Exception {
+    void aBlockedUserGets429FromThePasswordChange() throws Exception {
         givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
-        when(loginAttemptService.remainingBlock("John.Smith")).thenReturn(Optional.of(Duration.ofMinutes(5)));
+        doThrow(new LoginBlockedException(Duration.ofMinutes(5)))
+                .when(accountService).changePassword(any(), any(), any());
 
         mockMvc.perform(put("/login")
                         .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isTooManyRequests())
-                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "300"));
-
-        verifyNoInteractions(traineeService, trainerService);
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "300"))
+                .andExpect(jsonPath("$.type").value("TOO_MANY_ATTEMPTS"));
     }
 }

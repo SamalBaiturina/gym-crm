@@ -62,7 +62,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 log.warn("Bearer token rejected: it was revoked by a logout, username={}", jwt.getSubject());
                 return;
             }
-            AccountUserDetails account = userDetailsService.loadUserByUsername(jwt.getSubject());
+            // the role from the token says which table to look in: one query per request
+            AccountUserDetails account = userDetailsService.loadAccount(jwt.getSubject(), jwtService.role(jwt));
             SecurityContext context = SecurityContextHolder.createEmptyContext();
             context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                     account.toAuthenticatedUser(), jwt, account.getAuthorities()));

@@ -46,12 +46,12 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | --- | --- |
 | `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted) and `PasswordHasher` (hashing passwords) |
-| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `AuthenticationService` (finds the account of a username, records password checks), `LoginAttemptService` (brute-force protection) |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
+| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `Registered` (registration result: profile + generated password), `AuthenticationService` (finds the account of a username, records password checks), `AccountService` (password change through the service of the caller's role), `LoginAttemptService` (brute-force protection) |
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
-| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`) |
+| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
 
@@ -93,13 +93,19 @@ Rules:
   `LoginBlockingAuthenticationManager`, a decorator around the `ProviderManager`: for a blocked username it throws
   `LoginBlockedException` (429 with `Retry-After`) before the account is loaded, so an unknown username is blocked the same way.
   A refused attempt publishes no event and is not counted.
-- Registration and login return a JWT (HS256, `sub` = username, `jti`, `iss` = `gym-crm`, 30 minutes).
-- Services work with an already authenticated user and never check the password again.
+- Registration and login return a JWT (HS256, `sub` = username, `role`, `jti`, `iss` = `gym-crm`, 30 minutes).
+  `JwtAuthenticationFilter` loads the account with `AuthenticationService.findAccount(username, role)`: one query per request.
+  `findAccount(username)` (trainees, then trainers) is only for the login. A token without a valid role is rejected.
+- Services work with an already authenticated user and do not check the password again, except the password change:
+  `AbstractProfileService.changePassword(user, oldPassword, newPassword)` checks the old password through the
+  `PasswordVerifier` port (the same `AuthenticationManager` as the login, so failures count for the brute-force block).
+  `LoginController` calls `AccountService`, which picks the service by role; controllers do not switch on the role.
   A service checks the role (`AuthenticatedUser.requireRole`) and loads the user's own profile.
 - Passwords are stored only as BCrypt hashes (the random salt is inside the hash). Services hash passwords
-  through the `PasswordHasher` port and must not import Spring Security. Registration returns the plain generated password once;
-  the database never holds it. A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
-- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`.
+  through the `PasswordHasher` port and must not import Spring Security. `User.password` always holds the hash;
+  registration returns the plain generated password separately in `Registered`, once, and the database never holds it.
+  A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
+- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`.
 
 ## Errors
 

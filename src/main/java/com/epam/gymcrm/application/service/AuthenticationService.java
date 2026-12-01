@@ -49,14 +49,22 @@ public class AuthenticationService {
     }
 
     /**
-     * Looks the account up by username: the trainees first, then the trainers (usernames are unique across both).
+     * Looks the account up when only the username is known, as at login: the trainees first, then the trainers
+     * (usernames are unique across both). A trainer costs two queries, so requests with a token use
+     * {@link #findAccount(String, Role)}.
      */
     @Transactional(readOnly = true)
     public Optional<UserAccount> findAccount(String username) {
-        return traineeDao.findByUsername(username)
-                .map(trainee -> UserAccount.of(trainee.user(), Role.TRAINEE))
-                .or(() -> trainerDao.findByUsername(username)
-                        .map(trainer -> UserAccount.of(trainer.user(), Role.TRAINER)));
+        return findAccount(username, Role.TRAINEE).or(() -> findAccount(username, Role.TRAINER));
+    }
+
+    /** Looks the account up in the table of the given role only: one query. */
+    @Transactional(readOnly = true)
+    public Optional<UserAccount> findAccount(String username, Role role) {
+        return switch (role) {
+            case TRAINEE -> traineeDao.findByUsername(username).map(trainee -> UserAccount.of(trainee.user(), role));
+            case TRAINER -> trainerDao.findByUsername(username).map(trainer -> UserAccount.of(trainer.user(), role));
+        };
     }
 
     /** A login or a password change came with the right password: the failed attempts are cleared. */

@@ -1,10 +1,12 @@
 package com.epam.gymcrm.infrastructure.web.controller;
 
 import com.epam.gymcrm.application.service.RegisterTrainer;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.application.service.TrainerService;
 import com.epam.gymcrm.application.service.TrainingService;
+import com.epam.gymcrm.domain.model.Role;
+import com.epam.gymcrm.domain.model.Trainer;
 import com.epam.gymcrm.domain.model.TrainerTrainingCriteria;
-import com.epam.gymcrm.domain.model.User;
 import com.epam.gymcrm.infrastructure.security.JwtService;
 import com.epam.gymcrm.infrastructure.web.dto.ActivationRequest;
 import com.epam.gymcrm.infrastructure.web.dto.CredentialsResponse;
@@ -67,9 +69,11 @@ public class TrainerController {
                     @ApiResponse(responseCode = "400", description = "Invalid body or unknown specialization id")})
     @PostMapping
     public CredentialsResponse register(@Valid @RequestBody TrainerRegistrationRequest request) {
-        User created = trainerService.register(new RegisterTrainer(request.firstName(), request.lastName(),
-                request.specializationId())).user();
-        return new CredentialsResponse(created.username(), created.password(), jwtService.issue(created.username()));
+        Registered<Trainer> registered = trainerService.register(new RegisterTrainer(request.firstName(),
+                request.lastName(), request.specializationId()));
+        String username = registered.profile().user().username();
+        return new CredentialsResponse(username, registered.generatedPassword(),
+                jwtService.issue(username, Role.TRAINER));
     }
 
     @Operation(summary = "Get the trainer profile",

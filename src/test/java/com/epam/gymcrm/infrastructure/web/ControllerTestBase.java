@@ -1,5 +1,6 @@
 package com.epam.gymcrm.infrastructure.web;
 
+import com.epam.gymcrm.application.service.AccountService;
 import com.epam.gymcrm.application.service.AuthenticationService;
 import com.epam.gymcrm.application.service.LoginAttemptService;
 import com.epam.gymcrm.application.service.TraineeService;
@@ -22,6 +23,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.mockito.Mockito.when;
@@ -46,6 +49,8 @@ abstract class ControllerTestBase {
     @MockitoBean
     protected AuthenticationService authenticationService;
     @MockitoBean
+    protected AccountService accountService;
+    @MockitoBean
     protected TraineeService traineeService;
     @MockitoBean
     protected TrainerService trainerService;
@@ -56,17 +61,29 @@ abstract class ControllerTestBase {
     @MockitoBean
     protected LoginAttemptService loginAttemptService;
 
+    /** The role of every account given in this test, so that its token carries the right role. */
+    private final Map<String, Role> roles = new HashMap<>();
+
     /**
      * Lets the JWT filter find the account of the username. Without it a token of this user is rejected
      * with 401, as for a deleted account.
      */
     protected void givenAccount(String username, Role role, boolean active) {
-        when(authenticationService.findAccount(username))
-                .thenReturn(Optional.of(new UserAccount(username, "unused-hash", role, active)));
+        givenAccount(new UserAccount(username, "unused-hash", role, active));
     }
 
-    /** The value of the Authorization header with a fresh valid token of the user. */
+    /** The account is found both ways: by username (login) and by username and role (a request with a token). */
+    protected void givenAccount(UserAccount account) {
+        when(authenticationService.findAccount(account.username())).thenReturn(Optional.of(account));
+        when(authenticationService.findAccount(account.username(), account.role())).thenReturn(Optional.of(account));
+        roles.put(account.username(), account.role());
+    }
+
+    /**
+     * The value of the Authorization header with a fresh valid token of the user. The role in the token is the
+     * one of {@code givenAccount}, TRAINEE for a user that was not given.
+     */
     protected String bearer(String username) {
-        return "Bearer " + jwtService.issue(username);
+        return "Bearer " + jwtService.issue(username, roles.getOrDefault(username, Role.TRAINEE));
     }
 }

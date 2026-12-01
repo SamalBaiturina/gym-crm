@@ -1,8 +1,10 @@
 package com.epam.gymcrm.infrastructure.security;
 
+import com.epam.gymcrm.domain.model.Role;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -25,13 +27,15 @@ import java.util.UUID;
 
 /**
  * Issues and checks the JSON Web Tokens of the API. A token is signed with HMAC-SHA256 (HS256) and the secret
- * from {@link JwtProperties}; it carries the username (sub), a unique id (jti), the issuer (iss) and the issue
- * and expiry times. Nothing secret goes into a token: its payload is only Base64-encoded, anyone can read it.
+ * from {@link JwtProperties}; it carries the username (sub), the role, a unique id (jti), the issuer (iss) and the
+ * issue and expiry times. The role tells the server which table holds the account, so a request needs one query.
+ * Nothing secret goes into a token: its payload is only Base64-encoded, anyone can read it.
  */
 @Component
 public class JwtService {
 
     static final String ISSUER = "gym-crm";
+    static final String ROLE_CLAIM = "role";
 
     private final JwtEncoder encoder;
     private final JwtDecoder decoder;
@@ -56,11 +60,12 @@ public class JwtService {
     }
 
     /** Issues a new token for the user. Every call gives a different token (a new jti). */
-    public String issue(String username) {
+    public String issue(String username, Role role) {
         Instant now = clock.instant();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
                 .subject(username)
+                .claim(ROLE_CLAIM, role.name())
                 .id(UUID.randomUUID().toString())
                 .issuedAt(now)
                 .expiresAt(now.plus(expiration))
@@ -77,5 +82,21 @@ public class JwtService {
      */
     public Jwt parse(String token) {
         return decoder.decode(token);
+    }
+
+    /**
+     * The role of a checked token.
+     *
+     * @throws BadJwtException if the token has no role or an unknown one, for example a token issued before
+     *         the role claim was added
+     */
+    public Role role(Jwt jwt) {
+        String claim = jwt.getClaimAsString(ROLE_CLAIM);
+        for (Role role : Role.values()) {
+            if (role.name().equals(claim)) {
+                return role;
+            }
+        }
+        throw new BadJwtException("The token has no valid role");
     }
 }

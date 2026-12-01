@@ -91,4 +91,16 @@ class AuthenticationServiceTest {
 
         verify(loginAttemptService).recordSuccess("John.Smith");
     }
+
+        @Test
+    void withTheRoleOnlyTheTableOfThatRoleIsQueried() {
+        User user = new User("Anna", "Brown", "Anna.Brown", "hash", true);
+        when(trainerDao.findByUsername("Anna.Brown"))
+                .thenReturn(Optional.of(new Trainer(5L, user, new TrainingType("YOGA"))));
+
+        UserAccount account = service.findAccount("Anna.Brown", Role.TRAINER).orElseThrow();
+
+        assertEquals(new UserAccount("Anna.Brown", "hash", Role.TRAINER, true), account);
+        verifyNoInteractions(traineeDao);
+    }
 }

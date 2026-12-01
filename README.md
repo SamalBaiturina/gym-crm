@@ -19,11 +19,11 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 
 - `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
 - `domain.exception` - `ValidationException` (400), `NotFoundException` (404), `ForbiddenOperationException` (403)
-- `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, and `PasswordHasher`, the port through which the services hash and check passwords
-- `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row
+- `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, `PasswordHasher`, the port through which the services hash passwords, and `PasswordVerifier`, the port through which the password change checks the old password
+- `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers (registration returns a `Registered` result: the profile, which keeps only the password hash, and the generated password); `AccountService` changes the password through the service of the caller's role; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
-- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
+- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean), `SpringPasswordHasher`, the implementation of `PasswordHasher`, and `AuthenticationManagerPasswordVerifier`, the implementation of `PasswordVerifier`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
@@ -200,7 +200,9 @@ Authorization: Bearer <token>
 
 - Public endpoints (no token): `POST /trainees`, `POST /trainers`, `POST /login` and the Actuator endpoints.
 - A token is valid for 30 minutes. It is signed by the application (HS256), so it cannot be changed or forged,
-  but its content is only encoded, not encrypted: it carries the username and the times, nothing secret.
+  but its content is only encoded, not encrypted: it carries the username, the role and the times, nothing secret.
+- On every request the account is loaded again (so a deactivation takes effect at once) with one query: the role in the token says
+  whether to look in the trainees or the trainers. Only the login, which knows just the username, may look in both.
 - No token, an invalid or expired token, or a token of a deleted account: `401` with `WWW-Authenticate: Bearer`.
 - Login with an unknown username or a wrong password: `401` with the same message, so the response does not reveal which usernames exist.
 - Brute-force protection: after 3 failed password checks in a row (login or password change) the username is blocked for 5 minutes.

@@ -1,8 +1,8 @@
 package com.epam.gymcrm.domain.model;
 
 /**
- * Account data shared by trainees and trainers. The password field holds the stored hash; only the profile
- * returned right after registration carries the plain generated password, once. toString never prints the password.
+ * Account data shared by trainees and trainers. The password field always holds the stored hash; the plain
+ * generated password travels only in {@code Registered}. toString never prints the password.
  */
 public record User(String firstName, String lastName, String username,
                    String password, boolean isActive) {

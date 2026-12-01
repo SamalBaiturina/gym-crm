@@ -1,6 +1,7 @@
 package com.epam.gymcrm.application.service;
 
 import com.epam.gymcrm.application.port.out.PasswordHasher;
+import com.epam.gymcrm.application.port.out.PasswordVerifier;
 import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
 import com.epam.gymcrm.domain.exception.NotFoundException;
@@ -20,10 +21,11 @@ import java.util.Locale;
  * password change, update of the names and activation. Subclasses add only what differs.
  * <p>
  * The operations on an existing account take an {@link AuthenticatedUser}: the caller has already been
- * authenticated (by the web layer), so the services load the account by username and do not
- * check the password again.
+ * authenticated (by the web layer), so the services load the account by username. Only the password change
+ * checks the password again, through the {@link PasswordVerifier} port.
  * <p>
- * Passwords are stored only as salted hashes made through the {@link PasswordHasher} port.
+ * Passwords are stored only as salted hashes made through the {@link PasswordHasher} port; {@code User.password}
+ * always holds the hash.
  */
 public abstract class AbstractProfileService<T extends UserProfile<T>> {
 
@@ -37,6 +39,7 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
     private UsernameGenerator usernameGenerator;
     private PasswordGenerator passwordGenerator;
     private PasswordHasher passwordHasher;
+    private PasswordVerifier passwordVerifier;
     private UsageMetrics usageMetrics;
 
     /** @param role the role served by this service: it is used in validation and log messages */
@@ -61,8 +64,18 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
     }
 
     @Autowired
+    public void setPasswordVerifier(PasswordVerifier passwordVerifier) {
+        this.passwordVerifier = passwordVerifier;
+    }
+
+    @Autowired
     public void setUsageMetrics(UsageMetrics usageMetrics) {
         this.usageMetrics = usageMetrics;
+    }
+
+    /** The role served by this service. Public, so that it also works through the transactional proxy. */
+    public Role role() {
+        return role;
     }
 
     /** The storage of this kind of profile. */
@@ -91,12 +104,11 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
     }
 
     /**
-     * Creates a profile; username and password are generated. Only the hash of the password is stored.
-     * The returned profile carries the plain generated password: the caller shows it to the user once,
-     * later it cannot be recovered from the hash.
+     * Creates a profile; username and password are generated. Only the hash of the password is stored, and the
+     * saved profile keeps it; the plain generated password is returned next to the profile, see {@link Registered}.
      */
     @Transactional
-    public T create(T profile) {
+    public Registered<T> create(T profile) {
         validate(profile, "create " + roleName);
         User user = profile.user();
         String username = usernameGenerator.generate(user.firstName(), user.lastName());
@@ -104,7 +116,7 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
         T saved = dao().save(profile.withUser(user.withCredentials(username, passwordHasher.hash(password))));
         log.info("Created {} id={}, username={}", roleName, saved.id(), username);
         usageMetrics.registrationCompleted(role);
-        return saved.withUser(saved.user().withPassword(password));
+        return new Registered<>(saved, password);
     }
 
     @Transactional(readOnly = true)
@@ -112,9 +124,14 @@ public abstract class AbstractProfileService<T extends UserProfile<T>> {
         return load(user);
     }
 
-    /** Replaces the password of the authenticated user; only the hash of the new password is stored. */
+    /**
+     * Replaces the password of the authenticated user. The old password is checked first, with the same rules as
+     * the login (a wrong one counts as a failed attempt), so a stolen token alone cannot change the password.
+     * Only the hash of the new password is stored.
+     */
     @Transactional
-    public void changePassword(AuthenticatedUser user, String newPassword) {
+    public void changePassword(AuthenticatedUser user, String oldPassword, String newPassword) {
+        passwordVerifier.verify(user.username(), oldPassword);
         Validation.validated("change password of " + roleName + " username=" + user.username(), () -> {
             Validation.requireText(newPassword, "newPassword");
             Validation.requireMaxBytes(newPassword, MAX_PASSWORD_BYTES, "newPassword");

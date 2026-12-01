@@ -2,6 +2,7 @@ package com.epam.gymcrm.infrastructure.web;
 
 import ch.qos.logback.classic.Level;
 import com.epam.gymcrm.application.service.RegisterTrainee;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.User;
 import com.epam.gymcrm.infrastructure.web.logging.RestCallLoggingFilter;
@@ -46,8 +47,8 @@ class LoggingIntegrationTest extends ControllerTestBase {
         when(traineeService.register(any(RegisterTrainee.class))).thenAnswer(invocation -> {
             RegisterTrainee command = invocation.getArgument(0);
             User user = User.of(command.firstName(), command.lastName())
-                    .withCredentials("John.Smith", "secret12345");
-            return new Trainee(1L, user, command.dateOfBirth(), command.address());
+                    .withCredentials("John.Smith", "stored-hash");
+            return new Registered<>(new Trainee(1L, user, command.dateOfBirth(), command.address()), "secret12345");
         });
 
         try (LogCapture logs = new LogCapture(RestCallLoggingFilter.class)) {

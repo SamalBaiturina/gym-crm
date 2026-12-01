@@ -1,6 +1,7 @@
 package com.epam.gymcrm.infrastructure.web;
 
 import com.epam.gymcrm.application.service.RegisterTrainer;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.domain.exception.ValidationException;
 import com.epam.gymcrm.domain.model.Trainer;
 import com.epam.gymcrm.domain.model.TrainingType;
@@ -28,8 +29,9 @@ class TrainerControllerTest extends ControllerTestBase {
         when(trainerService.register(any(RegisterTrainer.class))).thenAnswer(invocation -> {
             RegisterTrainer command = invocation.getArgument(0);
             User user = User.of(command.firstName(), command.lastName())
-                    .withCredentials("Anna.Brown", "secret12345");
-            return new Trainer(5L, user, new TrainingType(command.specializationId(), "YOGA"));
+                    .withCredentials("Anna.Brown", "stored-hash");
+            return new Registered<>(new Trainer(5L, user, new TrainingType(command.specializationId(), "YOGA")),
+                    "secret12345");
         });
     }
 

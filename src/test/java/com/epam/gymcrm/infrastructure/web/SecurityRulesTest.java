@@ -51,7 +51,7 @@ class SecurityRulesTest extends ControllerTestBase {
                 new JwtProperties("a-key-that-the-application-does-not-know", Duration.ofMinutes(30)));
 
         mockMvc.perform(get("/training-types")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stranger.issue("John.Smith")))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stranger.issue("John.Smith", Role.TRAINEE)))
                 .andExpect(status().isUnauthorized());
 
         verifyNoInteractions(trainingTypeService);

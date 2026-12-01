@@ -66,4 +66,21 @@ class AccountUserDetailsServiceTest {
 
         assertThrows(UsernameNotFoundException.class, () -> service.loadUserByUsername("nobody"));
     }
+
+        @Test
+    void withTheRoleFromTheTokenTheAccountIsLoadedFromThatRoleOnly() {
+        when(authenticationService.findAccount("Anna.Brown", Role.TRAINER))
+                .thenReturn(Optional.of(new UserAccount("Anna.Brown", "hash", Role.TRAINER, true)));
+
+        AccountUserDetails details = service.loadAccount("Anna.Brown", Role.TRAINER);
+
+        assertEquals(new AuthenticatedUser("Anna.Brown", Role.TRAINER, true), details.toAuthenticatedUser());
+    }
+
+    @Test
+    void aDeletedAccountOfATokenThrows() {
+        when(authenticationService.findAccount("John.Smith", Role.TRAINEE)).thenReturn(Optional.empty());
+
+        assertThrows(UsernameNotFoundException.class, () -> service.loadAccount("John.Smith", Role.TRAINEE));
+    }
 }

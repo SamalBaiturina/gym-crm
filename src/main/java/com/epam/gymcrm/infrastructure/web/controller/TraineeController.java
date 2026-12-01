@@ -1,11 +1,13 @@
 package com.epam.gymcrm.infrastructure.web.controller;
 
 import com.epam.gymcrm.application.service.RegisterTrainee;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.application.service.TraineeService;
 import com.epam.gymcrm.application.service.TrainingService;
 import com.epam.gymcrm.application.service.UpdateTrainee;
+import com.epam.gymcrm.domain.model.Role;
+import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.TraineeTrainingCriteria;
-import com.epam.gymcrm.domain.model.User;
 import com.epam.gymcrm.infrastructure.security.JwtService;
 import com.epam.gymcrm.infrastructure.web.dto.ActivationRequest;
 import com.epam.gymcrm.infrastructure.web.dto.CredentialsResponse;
@@ -72,9 +74,11 @@ public class TraineeController {
 
     @PostMapping
     public CredentialsResponse register(@Valid @RequestBody TraineeRegistrationRequest request) {
-        User created = traineeService.register(new RegisterTrainee(request.firstName(), request.lastName(),
-                request.dateOfBirth(), request.address())).user();
-        return new CredentialsResponse(created.username(), created.password(), jwtService.issue(created.username()));
+        Registered<Trainee> registered = traineeService.register(new RegisterTrainee(request.firstName(),
+                request.lastName(), request.dateOfBirth(), request.address()));
+        String username = registered.profile().user().username();
+        return new CredentialsResponse(username, registered.generatedPassword(),
+                jwtService.issue(username, Role.TRAINEE));
     }
 
     /** The profile of the caller. Spring Security has already checked that the path username is his own. */
