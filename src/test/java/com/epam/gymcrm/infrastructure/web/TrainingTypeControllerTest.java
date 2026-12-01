@@ -1,6 +1,5 @@
 package com.epam.gymcrm.infrastructure.web;
 
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.TrainingType;
 import org.junit.jupiter.api.Test;
@@ -16,15 +15,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class TrainingTypeControllerTest extends ControllerTestBase {
 
-    private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
+    private static final String JOHN = "John.Smith";
 
     @Test
     void listReturnsTypesWithIdAndName() throws Exception {
-        givenAccount(JOHN.username(),  Role.TRAINEE, true);
+        givenAccount(JOHN, Role.TRAINEE, true);
         when(trainingTypeService.getAll())
                 .thenReturn(List.of(new TrainingType(1L, "FITNESS"), new TrainingType(2L, "YOGA")));
 
-        mockMvc.perform(get("/training-types").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+        mockMvc.perform(get("/training-types").header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].id").value(1))

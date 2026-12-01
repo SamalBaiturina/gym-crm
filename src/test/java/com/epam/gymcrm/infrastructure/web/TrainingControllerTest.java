@@ -4,7 +4,6 @@ import com.epam.gymcrm.application.service.AddTrainingCommand;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.TraineeTrainingCriteria;
@@ -33,11 +32,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class TrainingControllerTest extends ControllerTestBase {
 
-    private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
-    private static final Credentials ANNA = new Credentials("Anna.Brown", "secret12345");
-    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true);
-    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA.username(),  Role.TRAINER, true);
-    private static final Credentials MIKE = new Credentials("Mike.Jones", "secret12345");
+    private static final String JOHN = "John.Smith";
+    private static final String ANNA = "Anna.Brown";
+    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN, Role.TRAINEE, true);
+    private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA, Role.TRAINER, true);
+    private static final String MIKE = "Mike.Jones";
 
     private static final String ADD_BODY = """
             {"traineeUsername":"John.Smith","trainerUsername":"Anna.Brown","trainingName":"Morning yoga",
@@ -51,9 +50,9 @@ class TrainingControllerTest extends ControllerTestBase {
 
     @BeforeEach
     void setUp() {
-        givenAccount(JOHN.username(),  Role.TRAINEE, true);
-        givenAccount(ANNA.username(),  Role.TRAINER, true);
-        givenAccount(MIKE.username(),  Role.TRAINEE, true);
+        givenAccount(JOHN, Role.TRAINEE, true);
+        givenAccount(ANNA, Role.TRAINER, true);
+        givenAccount(MIKE, Role.TRAINEE, true);
     }
 
     private static Training training() {
@@ -69,7 +68,7 @@ class TrainingControllerTest extends ControllerTestBase {
     @Test
     void traineeCanAddATraining() throws Exception {
         mockMvc.perform(post("/trainings")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(ADD_BODY))
                 .andExpect(status().isOk());
@@ -80,7 +79,7 @@ class TrainingControllerTest extends ControllerTestBase {
     @Test
     void trainerCanAddATraining() throws Exception {
         mockMvc.perform(post("/trainings")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(ADD_BODY))
                 .andExpect(status().isOk());
@@ -94,7 +93,7 @@ class TrainingControllerTest extends ControllerTestBase {
                 .thenThrow(new ForbiddenOperationException("A training can be added only by its trainee or its trainer"));
 
         mockMvc.perform(post("/trainings")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(MIKE.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(MIKE))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(ADD_BODY))
                 .andExpect(status().isForbidden())
@@ -117,7 +116,7 @@ class TrainingControllerTest extends ControllerTestBase {
                 .thenThrow(new NotFoundException("Trainer not found: Anna.Brown"));
 
         mockMvc.perform(post("/trainings")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(ADD_BODY))
                 .andExpect(status().isNotFound())
@@ -137,7 +136,7 @@ class TrainingControllerTest extends ControllerTestBase {
     })
     void addRejectsInvalidBodies(String body) throws Exception {
         mockMvc.perform(post("/trainings")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
@@ -152,7 +151,7 @@ class TrainingControllerTest extends ControllerTestBase {
         when(trainingService.getTraineeTrainings(JOHN_USER, TraineeTrainingCriteria.any()))
                 .thenReturn(List.of(training()));
 
-        mockMvc.perform(get("/trainees/John.Smith/trainings").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+        mockMvc.perform(get("/trainees/John.Smith/trainings").header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].trainingName").value("Morning yoga"))
@@ -169,7 +168,7 @@ class TrainingControllerTest extends ControllerTestBase {
                         .param("periodTo", "2026-01-31")
                         .param("trainerName", "Anna")
                         .param("trainingType", "YOGA")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isOk());
 
         verify(trainingService).getTraineeTrainings(JOHN_USER, new TraineeTrainingCriteria(
@@ -180,7 +179,7 @@ class TrainingControllerTest extends ControllerTestBase {
     void traineeTrainingsRejectABadDate() throws Exception {
         mockMvc.perform(get("/trainees/John.Smith/trainings")
                         .param("periodFrom", "yesterday")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(trainingService);
@@ -191,7 +190,7 @@ class TrainingControllerTest extends ControllerTestBase {
         mockMvc.perform(get("/trainees/John.Smith/trainings")
                         .param("periodFrom", "2026-02-01")
                         .param("periodTo", "2026-01-01")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.type").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.details[0]").value("from must not be after to"));
@@ -201,7 +200,7 @@ class TrainingControllerTest extends ControllerTestBase {
 
     @Test
     void traineeTrainingsOfAnotherUserIs403() throws Exception {
-        mockMvc.perform(get("/trainees/Mike.Jones/trainings").header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+        mockMvc.perform(get("/trainees/Mike.Jones/trainings").header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(trainingService);
@@ -214,7 +213,7 @@ class TrainingControllerTest extends ControllerTestBase {
         when(trainingService.getTrainerTrainings(ANNA_USER, TrainerTrainingCriteria.any()))
                 .thenReturn(List.of(training()));
 
-        mockMvc.perform(get("/trainers/Anna.Brown/trainings").header(HttpHeaders.AUTHORIZATION, bearer(ANNA.username())))
+        mockMvc.perform(get("/trainers/Anna.Brown/trainings").header(HttpHeaders.AUTHORIZATION, bearer(ANNA)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].trainingName").value("Morning yoga"))
                 .andExpect(jsonPath("$[0].trainingDate").value("2026-01-10"))
@@ -229,7 +228,7 @@ class TrainingControllerTest extends ControllerTestBase {
                         .param("periodFrom", "2026-01-01")
                         .param("periodTo", "2026-01-31")
                         .param("traineeName", "John")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA)))
                 .andExpect(status().isOk());
 
         verify(trainingService).getTrainerTrainings(ANNA_USER, new TrainerTrainingCriteria(

@@ -30,9 +30,9 @@ class TrainingServiceTest {
 
     private static final LocalDate DATE = LocalDate.of(2026, 1, 10);
     private static final AuthenticatedUser TRAINER_USER =
-            new AuthenticatedUser("Anna.Brown",  Role.TRAINER, true);
+            new AuthenticatedUser("Anna.Brown", Role.TRAINER, true);
     private static final AuthenticatedUser TRAINEE_USER =
-            new AuthenticatedUser("John.Smith",  Role.TRAINEE, true);
+            new AuthenticatedUser("John.Smith", Role.TRAINEE, true);
 
     @Mock
     private TrainingDao trainingDao;

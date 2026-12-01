@@ -5,7 +5,6 @@ import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.ValidationException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -34,8 +33,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TraineeProfileServiceTest {
 
-    private static final Credentials CREDENTIALS = new Credentials("John.Smith", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINEE, true);
+    private static final String USERNAME = "John.Smith";
+    private static final AuthenticatedUser USER = new AuthenticatedUser(USERNAME, Role.TRAINEE, true);
 
     @Mock
     private TraineeDao traineeDao;
@@ -72,7 +71,7 @@ class TraineeProfileServiceTest {
 
     @Test
     void getProfileOfTrainerUserIsForbidden() {
-        AuthenticatedUser trainerUser = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINER, true);
+        AuthenticatedUser trainerUser = new AuthenticatedUser(USERNAME, Role.TRAINER, true);
 
         assertThrows(ForbiddenOperationException.class, () -> service.getProfile(trainerUser));
         verifyNoInteractions(traineeDao, trainerDao);

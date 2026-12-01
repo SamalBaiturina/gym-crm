@@ -44,7 +44,7 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 
 | Package | Contents |
 | --- | --- |
-| `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `AuthenticatedUser`, `Role`, `PasswordChange`, training search criteria) |
+| `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
 | `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted) and `PasswordHasher` (hashing passwords) |
 | `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `AuthenticationService` (finds the account of a username, records password checks), `LoginAttemptService` (brute-force protection) |

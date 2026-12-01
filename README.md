@@ -17,7 +17,7 @@ Manages trainees, trainers and trainings through a REST API.
 
 Hexagonal (onion) layout, dependencies point towards the domain model:
 
-- `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `PasswordChange`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
+- `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
 - `domain.exception` - `ValidationException` (400), `NotFoundException` (404), `ForbiddenOperationException` (403)
 - `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, and `PasswordHasher`, the port through which the services hash and check passwords
 - `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row

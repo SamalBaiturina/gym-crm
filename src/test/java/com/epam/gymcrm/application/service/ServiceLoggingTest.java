@@ -7,7 +7,6 @@ import com.epam.gymcrm.application.port.out.TrainingDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -39,9 +38,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ServiceLoggingTest {
 
-    private static final Credentials TRAINER = new Credentials("Anna.Brown", "secret");
+    private static final String TRAINER = "Anna.Brown";
     private static final AuthenticatedUser TRAINEE =
-            new AuthenticatedUser("John.Smith",  Role.TRAINEE, true);
+            new AuthenticatedUser("John.Smith", Role.TRAINEE, true);
     private static final LocalDate DATE = LocalDate.of(2026, 1, 10);
 
     @Mock

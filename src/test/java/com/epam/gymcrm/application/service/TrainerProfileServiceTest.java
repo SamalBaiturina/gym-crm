@@ -4,7 +4,6 @@ import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.domain.exception.ValidationException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -32,8 +31,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TrainerProfileServiceTest {
 
-    private static final Credentials CREDENTIALS = new Credentials("Anna.Brown", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS.username(),  Role.TRAINER, true);
+    private static final String USERNAME = "Anna.Brown";
+    private static final AuthenticatedUser USER = new AuthenticatedUser(USERNAME, Role.TRAINER, true);
 
     @Mock
     private TrainerDao trainerDao;

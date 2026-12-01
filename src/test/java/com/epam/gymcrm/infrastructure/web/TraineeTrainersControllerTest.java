@@ -2,7 +2,6 @@ package com.epam.gymcrm.infrastructure.web;
 
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainer;
 import com.epam.gymcrm.domain.model.TrainingType;
@@ -26,12 +25,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class TraineeTrainersControllerTest extends ControllerTestBase {
 
-    private static final Credentials JOHN = new Credentials("John.Smith", "secret12345");
-    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN.username(),  Role.TRAINEE, true);
+    private static final String JOHN = "John.Smith";
+    private static final AuthenticatedUser JOHN_USER = new AuthenticatedUser(JOHN, Role.TRAINEE, true);
 
     @BeforeEach
     void setUp() {
-        givenAccount(JOHN.username(),  Role.TRAINEE, true);
+        givenAccount(JOHN, Role.TRAINEE, true);
     }
 
     private static Trainer trainer(long id, String first, String last, String type) {
@@ -45,7 +44,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
                 .thenReturn(List.of(trainer(5L, "Anna", "Brown", "YOGA")));
 
         mockMvc.perform(get("/trainees/John.Smith/not-assigned-trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].username").value("Anna.Brown"))
@@ -58,7 +57,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
     @Test
     void notAssignedTrainersOfAnotherUserIs403() throws Exception {
         mockMvc.perform(get("/trainees/Mike.Jones/not-assigned-trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username())))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN)))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(traineeService);
@@ -70,7 +69,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
                 .thenReturn(List.of(trainer(5L, "Anna", "Brown", "YOGA"), trainer(6L, "Bob", "White", "FITNESS")));
 
         mockMvc.perform(put("/trainees/John.Smith/trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"trainers\":[{\"username\":\"Anna.Brown\"},{\"username\":\"Bob.White\"}]}"))
                 .andExpect(status().isOk())
@@ -84,7 +83,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
     @Test
     void emptyListRemovesAllTrainers() throws Exception {
         mockMvc.perform(put("/trainees/John.Smith/trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"trainers\":[]}"))
                 .andExpect(status().isOk())
@@ -99,7 +98,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
                 .thenThrow(new NotFoundException("Trainers not found: [Zed.Nobody]"));
 
         mockMvc.perform(put("/trainees/John.Smith/trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"trainers\":[{\"username\":\"Zed.Nobody\"}]}"))
                 .andExpect(status().isNotFound())
@@ -117,7 +116,7 @@ class TraineeTrainersControllerTest extends ControllerTestBase {
     })
     void updateTrainersRejectsInvalidBodies(String body) throws Exception {
         mockMvc.perform(put("/trainees/John.Smith/trainers")
-                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN.username()))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(JOHN))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
