@@ -46,12 +46,12 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | --- | --- |
 | `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `AuthenticatedUser`, `Role`, `PasswordChange`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted) and `PasswordHasher` (hashing and checking passwords) |
-| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `AuthenticationService` (finds the account of a username, records password checks) |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted) and `PasswordHasher` (hashing passwords) |
+| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `AuthenticationService` (finds the account of a username, records password checks), `LoginAttemptService` (brute-force protection) |
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
-| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `AuthenticationEventListener`, `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`) |
+| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`) |
 
 Rules:
 
@@ -82,13 +82,18 @@ Rules:
 - Login and the password change check the password with the `AuthenticationManager` bean
   (`DaoAuthenticationProvider`: `AccountUserDetailsService` + BCrypt). An unknown username and a wrong password give the same 401.
   Every check publishes an event; `AuthenticationEventListener` passes it to `AuthenticationService` (log and failure counter).
+- Brute force: `AuthenticationService` passes every result to `LoginAttemptService` (in memory, a `Clock` for tests):
+  3 failures in a row block the username for 5 minutes, a success clears the count. The `AuthenticationManager` bean is
+  `LoginBlockingAuthenticationManager`, a decorator around the `ProviderManager`: for a blocked username it throws
+  `LoginBlockedException` (429 with `Retry-After`) before the account is loaded, so an unknown username is blocked the same way.
+  A refused attempt publishes no event and is not counted.
 - Registration and login return a JWT (HS256, `sub` = username, `jti`, `iss` = `gym-crm`, 30 minutes).
 - Services work with an already authenticated user and never check the password again.
   A service checks the role (`AuthenticatedUser.requireRole`) and loads the user's own profile.
 - Passwords are stored only as BCrypt hashes (the random salt is inside the hash). Services hash passwords
   through the `PasswordHasher` port and must not import Spring Security. Registration returns the plain generated password once;
   the database never holds it. A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
-- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`.
+- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`.
 
 ## Errors
 
@@ -100,6 +105,7 @@ Rules:
 | Spring Security `AuthenticationException` (wrong password at login or password change) | 401 |
 | `ForbiddenOperationException` | 403 |
 | `NotFoundException` | 404 |
+| `LoginBlockedException` (username blocked after failed password checks) | 429 with `Retry-After` |
 | Any other exception | 500 (logged at ERROR) |
 
 Spring's own errors (405, 415 and so on) go through the same handler.
@@ -129,6 +135,7 @@ Requests rejected by the security filters never reach Spring MVC: `JsonSecurityE
 - Services are tested with plain Mockito. Controllers are tested with `@WebMvcTest` (base class `ControllerTestBase`)
   and mocked services. The base class imports the real security setup: call `givenAccount(username, role, active)`
   and send `bearer(username)` as the `Authorization` header. `SecurityRulesTest` covers the access rules.
+  `LoginAttemptService` is a mock there (nobody is blocked); stub `remainingBlock(username)` to test a blocked user.
 - Test names state the behavior, for example `getReturnsTheProfileWithTrainers`.
 - Every new behavior needs unit tests, including the rejected paths (401, 403, 404, validation).
 - Line coverage must stay at 80% or higher (JaCoCo, checked by `mvn clean verify`).

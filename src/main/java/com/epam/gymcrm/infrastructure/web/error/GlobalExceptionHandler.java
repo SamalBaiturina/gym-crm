@@ -3,6 +3,7 @@ package com.epam.gymcrm.infrastructure.web.error;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.exception.ValidationException;
+import com.epam.gymcrm.infrastructure.security.LoginBlockedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -53,6 +54,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .header(HttpHeaders.WWW_AUTHENTICATE,  "Bearer")
                 .body(new ApiError("UNAUTHORIZED", List.of("Invalid username or password")));
+    }
+
+    /**
+     * 429: the username is blocked after too many failed password checks. Retry-After gives the seconds until the
+     * next attempt is allowed. The answer is the same for an existing and an unknown username.
+     */
+    @ExceptionHandler(LoginBlockedException.class)
+    public ResponseEntity<ApiError> handleLoginBlocked(LoginBlockedException e) {
+        long seconds = e.retryAfterSeconds();
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+                .body(new ApiError("TOO_MANY_ATTEMPTS",
+                        List.of("Too many failed login attempts, try again in " + seconds + " seconds")));
     }
 
     /** 403: the caller is not allowed to perform the operation, for example to reach another user's data. */

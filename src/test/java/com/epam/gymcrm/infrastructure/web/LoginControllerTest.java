@@ -12,9 +12,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Duration;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -179,6 +181,36 @@ class LoginControllerTest extends ControllerTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(changeBody(PASSWORD, "newSecret1")))
                 .andExpect(status().isForbidden());
+
+        verifyNoInteractions(traineeService, trainerService);
+    }
+
+    @Test
+    void aBlockedUsernameGets429EvenWithTheRightPassword() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
+        when(loginAttemptService.remainingBlock("John.Smith")).thenReturn(Optional.of(Duration.ofSeconds(90)));
+
+        mockMvc.perform(post("/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("John.Smith", PASSWORD)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "90"))
+                .andExpect(jsonPath("$.type").value("TOO_MANY_ATTEMPTS"));
+
+        verify(authenticationService, never()).passwordAccepted("John.Smith");
+    }
+
+    @Test
+    void aBlockedUserCannotChangeThePasswordEvenWithTheRightOldPassword() throws Exception {
+        givenAccountWithPassword("John.Smith", Role.TRAINEE, true);
+        when(loginAttemptService.remainingBlock("John.Smith")).thenReturn(Optional.of(Duration.ofMinutes(5)));
+
+        mockMvc.perform(put("/login")
+                        .header(HttpHeaders.AUTHORIZATION, bearer("John.Smith"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(changeBody(PASSWORD, "newSecret1")))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "300"));
 
         verifyNoInteractions(traineeService, trainerService);
     }

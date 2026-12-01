@@ -1,5 +1,6 @@
 package com.epam.gymcrm.infrastructure.security;
 
+import com.epam.gymcrm.application.service.LoginAttemptService;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
@@ -75,16 +76,18 @@ public class SecurityConfig {
 
     /**
      * Checks a username and password: loads the account through {@link AccountUserDetailsService} and compares
-     * the password with the stored BCrypt hash. Used by the login and by the password change.
+     * the password with the stored BCrypt hash. Used by the login and by the password change. A username blocked
+     * after too many failed attempts is refused before the check, see {@link LoginBlockingAuthenticationManager}.
      */
     @Bean
     public AuthenticationManager authenticationManager(AccountUserDetailsService userDetailsService,
                                                        PasswordEncoder passwordEncoder,
-                                                       AuthenticationEventPublisher eventPublisher) {
+                                                       AuthenticationEventPublisher eventPublisher,
+                                                       LoginAttemptService loginAttemptService) {
         DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
         provider.setPasswordEncoder(passwordEncoder);
         ProviderManager manager = new ProviderManager(provider);
         manager.setAuthenticationEventPublisher(eventPublisher);
-        return manager;
+        return new LoginBlockingAuthenticationManager(manager, loginAttemptService);
     }
 }

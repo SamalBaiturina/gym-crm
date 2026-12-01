@@ -20,6 +20,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -32,6 +33,8 @@ class AuthenticationServiceTest {
     private TrainerDao trainerDao;
     @Mock
     private UsageMetrics usageMetrics;
+    @Mock
+    private LoginAttemptService loginAttemptService;
     @InjectMocks
     private AuthenticationService service;
 
@@ -72,5 +75,20 @@ class AuthenticationServiceTest {
 
         assertEquals(new AuthenticatedUser("John.Smith", Role.TRAINEE, true), account.toAuthenticatedUser());
         assertFalse(account.toString().contains("secret-hash"));
+    }
+
+    @Test
+    void aRejectedPasswordIsCountedAsAFailedAttempt() {
+        service.passwordRejected("John.Smith");
+
+        verify(usageMetrics).authenticationFailed();
+        verify(loginAttemptService).recordFailure("John.Smith");
+    }
+
+    @Test
+    void anAcceptedPasswordClearsTheFailedAttempts() {
+        service.passwordAccepted("John.Smith");
+
+        verify(loginAttemptService).recordSuccess("John.Smith");
     }
 }

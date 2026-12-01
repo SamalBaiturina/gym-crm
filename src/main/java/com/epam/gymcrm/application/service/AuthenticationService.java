@@ -14,8 +14,9 @@ import java.util.Optional;
 
 /**
  * The application side of authentication. It finds the account of a username for the security layer and
- * records the result of every password check (the log and the failed-login counter). The password itself is
- * compared with the stored hash by the security layer; this service never sees it.
+ * records the result of every password check: the log, the failed-login counter and the brute-force protection
+ * of {@link LoginAttemptService}. The password itself is compared with the stored hash by the security layer;
+ * this service never sees it.
  */
 @Service
 public class AuthenticationService {
@@ -25,6 +26,7 @@ public class AuthenticationService {
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
     private UsageMetrics usageMetrics;
+    private LoginAttemptService loginAttemptService;
 
     @Autowired
     public void setTraineeDao(TraineeDao traineeDao) {
@@ -41,6 +43,11 @@ public class AuthenticationService {
         this.usageMetrics = usageMetrics;
     }
 
+    @Autowired
+    public void setLoginAttemptService(LoginAttemptService loginAttemptService) {
+        this.loginAttemptService = loginAttemptService;
+    }
+
     /**
      * Looks the account up by username: the trainees first, then the trainers (usernames are unique across both).
      */
@@ -52,14 +59,16 @@ public class AuthenticationService {
                         .map(trainer -> UserAccount.of(trainer.user(), Role.TRAINER)));
     }
 
-    /** A login or a password change came with the right password. */
+    /** A login or a password change came with the right password: the failed attempts are cleared. */
     public void passwordAccepted(String username) {
         log.info("Password check passed for username={}", username);
+        loginAttemptService.recordSuccess(username);
     }
 
-    /** A login or a password change came with an unknown username or a wrong password. */
+    /** A login or a password change came with an unknown username or a wrong password: one more failed attempt. */
     public void passwordRejected(String username) {
         log.warn("Password check failed for username={}", username);
         usageMetrics.authenticationFailed();
+        loginAttemptService.recordFailure(username);
     }
 }

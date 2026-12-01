@@ -48,6 +48,8 @@ class UsageMetricsReportingTest {
     private UsageMetrics usageMetrics;
     @Mock
     private PasswordHasher passwordHasher;
+    @Mock
+    private LoginAttemptService loginAttemptService;
     @InjectMocks
     private TraineeService traineeService;
     @InjectMocks

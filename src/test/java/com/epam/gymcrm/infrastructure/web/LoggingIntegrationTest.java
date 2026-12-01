@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * The two logging filters together with the real controllers, the Spring Security chain     and the error handler;
+ * The two logging filters together with the real controllers, the Spring Security chain and the error handler;
  * the services are mocks. {@code @WebMvcTest} adds the filters from their beans, so the test does not add them by hand.
  */
 class LoggingIntegrationTest extends ControllerTestBase {

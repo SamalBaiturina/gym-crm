@@ -20,10 +20,10 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `domain.model` - records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `PasswordChange`, training search criteria), read models (`TraineeProfile`, `TrainerProfile`) and the `UserProfile` interface shared by trainee and trainer
 - `domain.exception` - `ValidationException` (400), `NotFoundException` (404), `ForbiddenOperationException` (403)
 - `application.port.out` - DAO interfaces (`ProfileDao` is the part common to the trainee and trainer DAOs), `UsageMetrics`, the port through which the services report business events to be counted, and `PasswordHasher`, the port through which the services hash and check passwords
-- `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter)
+- `application.service` - business logic, validation, transactions (`@Transactional`); `AbstractProfileService` holds the account logic shared by trainees and trainers; `AuthenticationService` finds the account of a username for the security layer and records every password check (log and failure counter); `LoginAttemptService` blocks a username for 5 minutes after 3 failed password checks in a row
 - `infrastructure.persistence` - Hibernate DAOs (`AbstractProfileDao` is their common base), JPA entities (`entity` package) and one mapper per entity (`mapper` package)
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
-- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `AuthenticationEventListener`, `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
+- `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean) and `SpringPasswordHasher`, the implementation of `PasswordHasher`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
@@ -201,6 +201,10 @@ Authorization: Bearer <token>
   but its content is only encoded, not encrypted: it carries the username and the times, nothing secret.
 - No token, an invalid or expired token, or a token of a deleted account: `401` with `WWW-Authenticate: Bearer`.
 - Login with an unknown username or a wrong password: `401` with the same message, so the response does not reveal which usernames exist.
+- Brute-force protection: after 3 failed password checks in a row (login or password change) the username is blocked for 5 minutes.
+  Every login and password change of it gets `429` with a `Retry-After` header (seconds), even with the right password.
+  An unknown username is blocked the same way, so the answer does not reveal which usernames exist. A successful check clears the count.
+  The counts are kept in memory: they are lost on a restart and are not shared between several instances.
 - A deactivated user can log in, but gets `403` on every endpoint except `PATCH .../active`, so he can switch himself back on.
 - The user can work only with his own data: for `/trainees/{username}` and `/trainers/{username}` the username in the path must be the one from the token, otherwise `403`.
   A training can be added only by its trainee or its trainer.
@@ -289,6 +293,7 @@ Every error has the same JSON body and never contains a stack trace:
 | 401 | `UNAUTHORIZED` | no valid token, or a wrong username or password at login or password change |
 | 403 | `FORBIDDEN` | the path username is not the caller's, the account is deactivated, or the caller may not add this training |
 | 404 | `NOT_FOUND` | the trainee, trainer or training type does not exist |
+| 429 | `TOO_MANY_ATTEMPTS` | the username is blocked for 5 minutes after 3 failed password checks; `Retry-After` gives the seconds left |
 | 500 | `INTERNAL_ERROR` | unexpected error (the details are only in the server log) |
 
 Other errors of Spring MVC (wrong method `405`, wrong content type `415`) and the 401 and 403 answers of Spring Security use the same body.
@@ -306,7 +311,7 @@ The controllers are annotated with Swagger (OpenAPI) annotations: a tag per cont
   A request rejected before its body was read (for example 401) has no body in the DEBUG line.
 - The application logs at INFO by default; DEBUG for `com.epam.gymcrm` is switched on in tests (`src/test/resources/logback-test.xml`) and can be switched on for a run with `--logging.level.com.epam.gymcrm=DEBUG`.
 - Failures in the services and DAOs (validation, entity not found) are logged as WARN with the username or id before the exception is thrown.
-- Every password check is logged: INFO when it passes, WARN with the username when it fails. A rejected token and a denied access are logged as WARN; the token itself is never logged.
+- Every password check is logged: INFO when it passes, WARN with the username when it fails. Blocking a username and every refused attempt of a blocked username are logged as WARN. A rejected token and a denied access are logged as WARN; the token itself is never logged.
 - Calls to `/actuator/**` are not logged: health checks and metric scrapes come every few seconds.
 
 ## Tests
@@ -318,6 +323,7 @@ mvn clean test
 - Service tests use Mockito mocks.
 - Controller tests use `@WebMvcTest`: the real controllers, the Spring Security chain with real tokens, the filters and the exception handler, with mocked services.
 - `SecurityRulesTest` checks the access rules: no token, a broken, foreign or expired token, another user's data, a deactivated account.
+- `LoginAttemptServiceTest` checks the brute-force rules with a test clock: the block after the third failure, its end after 5 minutes, the reset after a success.
 - `JwtServiceTest` checks that tokens carry the username and that changed, foreign and expired tokens are rejected.
 - DAO tests use `@DataJpaTest` on in-memory H2.
 - `QueryCountTest` uses Hibernate statistics to check that the training lists run one query each (no N+1)

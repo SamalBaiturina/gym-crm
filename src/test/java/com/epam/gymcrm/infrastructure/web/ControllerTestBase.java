@@ -1,6 +1,7 @@
 package com.epam.gymcrm.infrastructure.web;
 
 import com.epam.gymcrm.application.service.AuthenticationService;
+import com.epam.gymcrm.application.service.LoginAttemptService;
 import com.epam.gymcrm.application.service.TraineeService;
 import com.epam.gymcrm.application.service.TrainerService;
 import com.epam.gymcrm.application.service.TrainingService;
@@ -48,6 +49,8 @@ abstract class ControllerTestBase {
     protected TrainingService trainingService;
     @MockitoBean
     protected TrainingTypeService trainingTypeService;
+    @MockitoBean
+    protected LoginAttemptService loginAttemptService;
 
     /**
      * Lets the JWT filter find the account of the username. Without it a token of this user is rejected
