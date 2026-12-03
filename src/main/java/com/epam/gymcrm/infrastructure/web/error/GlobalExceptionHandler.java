@@ -1,9 +1,9 @@
 package com.epam.gymcrm.infrastructure.web.error;
 
-import com.epam.gymcrm.application.service.AuthenticationException;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.exception.ValidationException;
+import com.epam.gymcrm.infrastructure.security.LoginBlockedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.lang.Nullable;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -44,12 +45,28 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(new ApiError("NOT_FOUND", List.of(e.getMessage())));
     }
 
-    /** 401: wrong or missing credentials; the header tells the client to use Basic auth. */
+    /**
+     * 401: a wrong username or password at the login or at the password change. The message is the same for an
+     * unknown username and a wrong password, so the response does not reveal which usernames exist.
+     */
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ApiError> handleAuthentication(AuthenticationException e) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .header(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"gym-crm\"")
-                .body(new ApiError("UNAUTHORIZED", List.of(e.getMessage())));
+                .header(HttpHeaders.WWW_AUTHENTICATE,  "Bearer")
+                .body(new ApiError("UNAUTHORIZED", List.of("Invalid username or password")));
+    }
+
+    /**
+     * 429: the username is blocked after too many failed password checks. Retry-After gives the seconds until the
+     * next attempt is allowed. The answer is the same for an existing and an unknown username.
+     */
+    @ExceptionHandler(LoginBlockedException.class)
+    public ResponseEntity<ApiError> handleLoginBlocked(LoginBlockedException e) {
+        long seconds = e.retryAfterSeconds();
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(seconds))
+                .body(new ApiError("TOO_MANY_ATTEMPTS",
+                        List.of("Too many failed login attempts, try again in " + seconds + " seconds")));
     }
 
     /** 403: the caller is not allowed to perform the operation, for example to reach another user's data. */

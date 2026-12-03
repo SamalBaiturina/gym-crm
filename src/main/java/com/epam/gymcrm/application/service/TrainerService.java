@@ -61,7 +61,7 @@ public class TrainerService extends AbstractProfileService<Trainer> {
      * the account in one transaction. An unknown specialization id is a mistake in the request.
      */
     @Transactional
-    public Trainer register(RegisterTrainer command) {
+    public Registered<Trainer> register(RegisterTrainer command) {
         Validation.validated("register trainer", () -> Validation.requireNotNull(command, "trainer"));
         TrainingType specialization = trainingTypeService.requireById(command.specializationId());
         return create(new Trainer(null, User.of(command.firstName(), command.lastName()), specialization));

@@ -1,9 +1,9 @@
 package com.epam.gymcrm.infrastructure.web;
 
-import com.epam.gymcrm.application.service.AuthenticationException;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.exception.ValidationException;
+import com.epam.gymcrm.infrastructure.security.LoginBlockedException;
 import com.epam.gymcrm.infrastructure.web.error.GlobalExceptionHandler;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
@@ -27,6 +28,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+import java.time.Duration;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -78,7 +81,7 @@ class GlobalExceptionHandlerTest {
 
         @GetMapping("/unauthorized")
         public void unauthorized() {
-            throw new AuthenticationException();
+            throw new BadCredentialsException("Bad credentials");
         }
 
         @GetMapping("/boom")
@@ -93,6 +96,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/forbidden")
         public void forbidden() {
             throw new ForbiddenOperationException("Access to another user's data is not allowed");
+        }
+
+        @GetMapping("/blocked")
+        public void blocked() {
+            throw new LoginBlockedException(Duration.ofMillis(90_200));
         }
     }
 
@@ -129,7 +137,7 @@ class GlobalExceptionHandlerTest {
     void authenticationExceptionIs401WithChallengeHeader() throws Exception {
         mockMvc.perform(get("/test/unauthorized"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"gym-crm\""))
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
                 .andExpect(jsonPath("$.type").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.details[0]").value("Invalid username or password"));
     }
@@ -176,5 +184,14 @@ class GlobalExceptionHandlerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.type").value("FORBIDDEN"))
                 .andExpect(jsonPath("$.details[0]").value("Access to another user's data is not allowed"));
+    }
+
+    @Test
+    void aBlockedLoginIs429WithRetryAfterInWholeSeconds() throws Exception {
+        mockMvc.perform(get("/test/blocked"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "91"))
+                .andExpect(jsonPath("$.type").value("TOO_MANY_ATTEMPTS"))
+                .andExpect(jsonPath("$.details[0]").value("Too many failed login attempts, try again in 91 seconds"));
     }
 }

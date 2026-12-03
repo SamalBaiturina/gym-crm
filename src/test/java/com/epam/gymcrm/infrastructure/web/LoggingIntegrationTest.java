@@ -2,6 +2,7 @@ package com.epam.gymcrm.infrastructure.web;
 
 import ch.qos.logback.classic.Level;
 import com.epam.gymcrm.application.service.RegisterTrainee;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.User;
 import com.epam.gymcrm.infrastructure.web.logging.RestCallLoggingFilter;
@@ -23,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * The two logging filters together with the real controllers, the interceptor and the error handler;
+ * The two logging filters together with the real controllers, the Spring Security chain and the error handler;
  * the services are mocks. {@code @WebMvcTest} adds the filters from their beans, so the test does not add them by hand.
  */
 class LoggingIntegrationTest extends ControllerTestBase {
@@ -46,8 +47,8 @@ class LoggingIntegrationTest extends ControllerTestBase {
         when(traineeService.register(any(RegisterTrainee.class))).thenAnswer(invocation -> {
             RegisterTrainee command = invocation.getArgument(0);
             User user = User.of(command.firstName(), command.lastName())
-                    .withCredentials("John.Smith", "secret12345");
-            return new Trainee(1L, user, command.dateOfBirth(), command.address());
+                    .withCredentials("John.Smith", "stored-hash");
+            return new Registered<>(new Trainee(1L, user, command.dateOfBirth(), command.address()), "secret12345");
         });
 
         try (LogCapture logs = new LogCapture(RestCallLoggingFilter.class)) {
@@ -63,6 +64,7 @@ class LoggingIntegrationTest extends ControllerTestBase {
             List<String> details = logs.messages(Level.DEBUG);
             assertEquals(1, details.size());
             assertTrue(details.get(0).contains("\"password\":\"***\""));
+            assertTrue(details.get(0).contains("\"token\":\"***\""));
             assertFalse(details.get(0).contains("secret12345"));
         }
     }

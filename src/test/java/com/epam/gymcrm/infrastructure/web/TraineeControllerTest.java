@@ -1,6 +1,7 @@
 package com.epam.gymcrm.infrastructure.web;
 
 import com.epam.gymcrm.application.service.RegisterTrainee;
+import com.epam.gymcrm.application.service.Registered;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.User;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +30,8 @@ class TraineeControllerTest extends ControllerTestBase {
         when(traineeService.register(any(RegisterTrainee.class))).thenAnswer(invocation -> {
             RegisterTrainee command = invocation.getArgument(0);
             User user = User.of(command.firstName(), command.lastName())
-                    .withCredentials("John.Smith", "secret12345");
-            return new Trainee(1L, user, command.dateOfBirth(), command.address());
+                    .withCredentials("John.Smith", "stored-hash");
+            return new Registered<>(new Trainee(1L, user, command.dateOfBirth(), command.address()), "secret12345");
         });
     }
 
@@ -44,7 +45,8 @@ class TraineeControllerTest extends ControllerTestBase {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("John.Smith"))
-                .andExpect(jsonPath("$.password").value("secret12345"));
+                .andExpect(jsonPath("$.password").value("secret12345"))
+                .andExpect(jsonPath("$.token").isNotEmpty());
 
         ArgumentCaptor<RegisterTrainee> captor = ArgumentCaptor.forClass(RegisterTrainee.class);
         verify(traineeService).register(captor.capture());

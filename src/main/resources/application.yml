@@ -30,3 +30,14 @@ info:
   app:
     name: Gym CRM System
     description: Trainees, trainers and their trainings
+
+
+gymcrm:
+  jwt:
+    # the key that signs the tokens, at least 32 bytes; comes from the environment, never committed
+    secret: ${JWT_SECRET}
+    # how long a token is valid after login or registration
+    expiration: 30m
+  cors:
+    # web pages (scheme://host:port) that may call the API from a browser, comma-separated
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

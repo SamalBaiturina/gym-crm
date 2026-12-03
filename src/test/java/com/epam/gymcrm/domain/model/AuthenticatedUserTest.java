@@ -9,12 +9,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AuthenticatedUserTest {
 
-    private final AuthenticatedUser trainee =
-            new AuthenticatedUser(new Credentials("John.Smith", "secret"), Role.TRAINEE, true);
+    private final AuthenticatedUser trainee = new AuthenticatedUser("John.Smith", Role.TRAINEE, true);
 
     @Test
-    void usernameComesFromTheCredentials() {
+    void keepsUsernameRoleAndActiveFlag() {
         assertEquals("John.Smith", trainee.username());
+        assertEquals(Role.TRAINEE, trainee.role());
+        assertEquals(true, trainee.active());
+    }
+
+    @Test
+    void requiresUsernameAndRole() {
+        assertThrows(IllegalArgumentException.class, () -> new AuthenticatedUser(null, Role.TRAINEE, true));
+        assertThrows(IllegalArgumentException.class, () -> new AuthenticatedUser(" ", Role.TRAINEE, true));
+        assertThrows(IllegalArgumentException.class, () -> new AuthenticatedUser("John.Smith", null, true));
     }
 
     @Test
@@ -28,5 +36,10 @@ class AuthenticatedUserTest {
                 assertThrows(ForbiddenOperationException.class, () -> trainee.requireRole(Role.TRAINER));
 
         assertEquals("This operation is available only to a trainer", e.getMessage());
+    }
+
+    @Test
+    void theNameOfThePrincipalIsTheUsername() {
+        assertEquals("John.Smith", trainee.getName());
     }
 }

@@ -56,7 +56,7 @@ public class TraineeService extends AbstractProfileService<Trainee> {
 
     /** Registers a trainee from the plain input of the use case; username and password are generated. */
     @Transactional
-    public Trainee register(RegisterTrainee command) {
+    public Registered<Trainee> register(RegisterTrainee command) {
         Validation.validated("register trainee", () -> Validation.requireNotNull(command, "trainee"));
         return create(new Trainee(null, User.of(command.firstName(), command.lastName()),
                 command.dateOfBirth(), command.address()));

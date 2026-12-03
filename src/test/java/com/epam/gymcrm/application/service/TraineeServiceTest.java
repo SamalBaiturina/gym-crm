@@ -1,12 +1,13 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.PasswordHasher;
+import com.epam.gymcrm.application.port.out.PasswordVerifier;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -39,9 +41,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class TraineeServiceTest {
 
-    private static final Credentials CREDENTIALS = new Credentials("John.Smith", "secret");
-    private static final AuthenticatedUser USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINEE, true);
-    private static final AuthenticatedUser TRAINER_USER = new AuthenticatedUser(CREDENTIALS, Role.TRAINER, true);
+    private static final String USERNAME = "John.Smith";
+    private static final AuthenticatedUser USER = new AuthenticatedUser(USERNAME, Role.TRAINEE, true);
+    private static final AuthenticatedUser TRAINER_USER = new AuthenticatedUser(USERNAME, Role.TRAINER, true);
 
     @Mock
     private TraineeDao traineeDao;
@@ -51,6 +53,10 @@ class TraineeServiceTest {
     private UsernameGenerator usernameGenerator;
     @Mock
     private PasswordGenerator passwordGenerator;
+    @Mock
+    private PasswordHasher passwordHasher;
+    @Mock
+    private PasswordVerifier passwordVerifier;
     @Mock
     private UsageMetrics usageMetrics;
     @InjectMocks
@@ -76,20 +82,24 @@ class TraineeServiceTest {
     // ---------- create ----------
 
     @Test
-    void create_generatesCredentialsAndSaves() {
+    void create_storesTheHashAndReturnsTheGeneratedPasswordSeparately() {
         when(usernameGenerator.generate("John", "Smith")).thenReturn("John.Smith");
         when(passwordGenerator.generate()).thenReturn("pass123456");
+        when(passwordHasher.hash("pass123456")).thenReturn("hashed-pass123456");
         when(traineeDao.save(any(Trainee.class))).thenAnswer(invocation -> {
             Trainee toSave = invocation.getArgument(0);
             return toSave.withId(1L);
         });
 
-        Trainee result = service.create(new Trainee(null, User.of("John", "Smith"), null, null));
+        Registered<Trainee> result = service.create(new Trainee(null, User.of("John", "Smith"), null, null));
 
-        assertEquals(1L, result.id());
-        assertEquals("John.Smith", result.user().username());
-        assertEquals("pass123456", result.user().password());
-        assertTrue(result.user().isActive());
+        assertEquals("hashed-pass123456", savedTrainee().user().password());
+        assertEquals(1L, result.profile().id());
+        assertEquals("John.Smith", result.profile().user().username());
+        // the profile keeps only the hash; the plain password travels next to it
+        assertEquals("hashed-pass123456", result.profile().user().password());
+        assertEquals("pass123456", result.generatedPassword());
+        assertTrue(result.profile().user().isActive());
     }
 
     @Test
@@ -101,7 +111,8 @@ class TraineeServiceTest {
             return toSave.withId(1L);
         });
 
-        Trainee result = service.register(new RegisterTrainee("John", "Smith", LocalDate.of(2000, 1, 1), "Astana"));
+        Trainee result = service.register(new RegisterTrainee("John", "Smith", LocalDate.of(2000, 1, 1), "Astana"))
+                .profile();
 
         assertEquals(1L, result.id());
         assertEquals("John.Smith", result.user().username());
@@ -155,17 +166,35 @@ class TraineeServiceTest {
     // ---------- change password ----------
 
     @Test
-    void changePassword_savesNewPassword() {
+    void changePassword_savesTheHashOfTheNewPassword() {
         givenStoredTrainee(true);
+        when(passwordHasher.hash("newPass")).thenReturn("hashed-newPass");
 
-        service.changePassword(USER, "newPass");
+        service.changePassword(USER, "oldPass", "newPass");
 
-        assertEquals("newPass", savedTrainee().user().password());
+        verify(passwordVerifier).verify("John.Smith", "oldPass");
+        assertEquals("hashed-newPass", savedTrainee().user().password());
+    }
+
+    @Test
+    void changePassword_withAWrongOldPassword_throwsAndSavesNothing() {
+        doThrow(new IllegalStateException("Bad credentials")).when(passwordVerifier).verify("John.Smith", "wrong");
+
+        assertThrows(IllegalStateException.class, () -> service.changePassword(USER, "wrong", "newPass"));
+        verify(traineeDao, never()).save(any());
+    }
+
+    @Test
+    void changePassword_longerThan72Bytes_throwsAndSavesNothing() {
+        String tooLong = "a".repeat(73);
+
+        assertThrows(IllegalArgumentException.class, () -> service.changePassword(USER, "oldPass", tooLong));
+        verify(traineeDao, never()).save(any());
     }
 
     @Test
     void changePassword_withBlankPassword_throwsAndSavesNothing() {
-        assertThrows(IllegalArgumentException.class, () -> service.changePassword(USER, " "));
+        assertThrows(IllegalArgumentException.class, () -> service.changePassword(USER, "oldPass", " "));
         verify(traineeDao, never()).save(any());
     }
 

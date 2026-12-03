@@ -1,13 +1,9 @@
 package com.epam.gymcrm.application.service;
 
-import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
-import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
-import com.epam.gymcrm.domain.model.UserProfile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,8 +13,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 /**
- * Checks a username and password against trainees and trainers. An unknown username and a wrong
- * password give the same result, so the response does not reveal which usernames exist.
+ * The application side of authentication. It finds the account of a username for the security layer and
+ * records the result of every password check: the log, the failed-login counter and the brute-force protection
+ * of {@link LoginAttemptService}. The password itself is compared with the stored hash by the security layer;
+ * this service never sees it.
  */
 @Service
 public class AuthenticationService {
@@ -28,6 +26,7 @@ public class AuthenticationService {
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
     private UsageMetrics usageMetrics;
+    private LoginAttemptService loginAttemptService;
 
     @Autowired
     public void setTraineeDao(TraineeDao traineeDao) {
@@ -44,27 +43,40 @@ public class AuthenticationService {
         this.usageMetrics = usageMetrics;
     }
 
-    /**
-     * Finds out who is calling in one pass: looks the user up by username (the trainees first, then the
-     * trainers), checks the password and returns the role and the active flag together with the credentials.
-     *
-     * @throws AuthenticationException if there is no such user or the password is wrong
-     */
-    @Transactional(readOnly = true)
-    public AuthenticatedUser authenticateAndLoad(Credentials credentials) {
-        return find(traineeDao, credentials)
-                .map(trainee -> new AuthenticatedUser(credentials, Role.TRAINEE, trainee.user().isActive()))
-                .or(() -> find(trainerDao, credentials)
-                        .map(trainer -> new AuthenticatedUser(credentials, Role.TRAINER, trainer.user().isActive())))
-                .orElseThrow(() -> {
-                    log.warn("Authentication failed for username={}", credentials.username());
-                    usageMetrics.authenticationFailed();
-                    return new AuthenticationException();
-                });
+    @Autowired
+    public void setLoginAttemptService(LoginAttemptService loginAttemptService) {
+        this.loginAttemptService = loginAttemptService;
     }
 
-    private <T extends UserProfile<T>> Optional<T> find(ProfileDao<T> dao, Credentials credentials) {
-        return dao.findByUsername(credentials.username())
-                .filter(profile -> profile.user().passwordMatches(credentials.password()));
+    /**
+     * Looks the account up when only the username is known, as at login: the trainees first, then the trainers
+     * (usernames are unique across both). A trainer costs two queries, so requests with a token use
+     * {@link #findAccount(String, Role)}.
+     */
+    @Transactional(readOnly = true)
+    public Optional<UserAccount> findAccount(String username) {
+        return findAccount(username, Role.TRAINEE).or(() -> findAccount(username, Role.TRAINER));
+    }
+
+    /** Looks the account up in the table of the given role only: one query. */
+    @Transactional(readOnly = true)
+    public Optional<UserAccount> findAccount(String username, Role role) {
+        return switch (role) {
+            case TRAINEE -> traineeDao.findByUsername(username).map(trainee -> UserAccount.of(trainee.user(), role));
+            case TRAINER -> trainerDao.findByUsername(username).map(trainer -> UserAccount.of(trainer.user(), role));
+        };
+    }
+
+    /** A login or a password change came with the right password: the failed attempts are cleared. */
+    public void passwordAccepted(String username) {
+        log.info("Password check passed for username={}", username);
+        loginAttemptService.recordSuccess(username);
+    }
+
+    /** A login or a password change came with an unknown username or a wrong password: one more failed attempt. */
+    public void passwordRejected(String username) {
+        log.warn("Password check failed for username={}", username);
+        usageMetrics.authenticationFailed();
+        loginAttemptService.recordFailure(username);
     }
 }

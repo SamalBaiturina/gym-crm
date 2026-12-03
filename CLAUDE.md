@@ -1,6 +1,6 @@
 # Gym CRM System
 
-Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Hibernate (JPA), PostgreSQL.
+Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Spring Security (JWT), Hibernate (JPA), PostgreSQL.
 This file is the technical context for AI assistants. Setup instructions and the API reference are in `README.md`.
 
 ## Build and test
@@ -30,7 +30,10 @@ This file is the technical context for AI assistants. Setup instructions and the
 - Every environment has its own database (`gymcrm`, `gymcrm_dev`, `gymcrm_stg`, `gymcrm_prod`) and its own connection pool size.
   Passwords and hosts come from environment variables (`DB_PASSWORD`, `DB_HOST`, `DB_USER`); only `local` has a default password, `dev`, `stg` and `prod` require `DB_PASSWORD`.
 - Actuator exposes only `health`, `info` and `prometheus` (`management.endpoints.web.exposure.include`).
-  The Actuator endpoints are outside `BasicAuthInterceptor`, so they need no credentials.
+  `SecurityConfig` makes them public, so they need no token.
+- JWT settings are under `gymcrm.jwt` (`JwtProperties`): `secret` comes from the `JWT_SECRET` environment variable
+  (at least 32 bytes; only `local` has a default), `expiration` is the token lifetime (30 minutes).
+  The application does not start without a valid secret.
 - Custom metrics: services call the `UsageMetrics` port (`registrationCompleted(role)`, `trainingAdded()`, `authenticationFailed()`),
   `MicrometerUsageMetrics` turns the calls into the counters `gymcrm.registrations{role}`, `gymcrm.trainings.added`,
   `gymcrm.auth.failures`. Services must not import Micrometer. A service test that uses `@InjectMocks` needs `@Mock UsageMetrics`.
@@ -41,13 +44,14 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 
 | Package | Contents |
 | --- | --- |
-| `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`Credentials`, `AuthenticatedUser`, `Role`, `PasswordChange`, training search criteria) |
+| `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, and `UsageMetrics` (business events that are counted) |
-| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`), `AuthenticationException` |
-| `infrastructure.web` | Controllers, DTOs, error handling, security, request logging filters |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
+| `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `Registered` (registration result: profile + generated password), `AuthenticationService` (finds the account of a username, records password checks), `AccountService` (password change through the service of the caller's role), `LoginAttemptService` (brute-force protection) |
+| `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
+| `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
 
@@ -59,19 +63,49 @@ Rules:
 ## Request flow and security
 
 1. `TransactionIdFilter` puts a `transactionId` into the logging context (MDC) and returns it in a response header.
-2. `RestCallLoggingFilter` logs method, path, status and time (level by status); bodies only at DEBUG, passwords masked. It skips `/actuator` calls.
-   Both filters are `@Component` beans; `@Order` keeps this sequence.
-3. `BasicAuthInterceptor` authenticates the caller once through `AuthenticationService.authenticateAndLoad`,
-   then checks the active flag and the `{username}` path variable, and stores an `AuthenticatedUser`
-   (credentials, role, active flag) in the request.
-4. The controller passes the `AuthenticatedUser` to a service.
+2. `RestCallLoggingFilter` logs method, path, status and time (level by status); bodies only at DEBUG, passwords and tokens masked. It skips `/actuator` calls.
+   Both filters are `@Component` beans; `@Order` keeps this sequence, and both run before the Spring Security chain,
+   so rejected requests are logged and carry a transaction id too.
+3. The Spring Security filter chain (`SecurityConfig`, stateless, no session, no CSRF):
+   the `CorsFilter` (`http.cors()`, configured by the `corsConfigurationSource` bean of `CorsConfig`) comes first:
+   it answers the browser's preflight `OPTIONS` without a token and adds the CORS headers to every response, errors included.
+   The allowed origins come from `gymcrm.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`).
+   `JwtAuthenticationFilter` (placed before `LogoutFilter`) reads `Authorization: Bearer <token>`, checks the token with `JwtService`,
+   rejects a token revoked by a logout (`RevokedTokenStore`),
+   loads the account through `AccountUserDetailsService` and puts an `AuthenticatedUser` (username, role, active flag; no password)
+   into the `SecurityContext` as the principal; the verified `Jwt` is the credentials. Without a valid token the request stays anonymous.
+   It is created inside `SecurityConfig` and is not a bean, so Spring Boot does not register it in the servlet container a second time.
+   `LogoutFilter` handles `POST /logout` before the access rules: `JwtLogoutHandler` revokes the `jti` of the request's token
+   until its expiry and answers 204, or 401 without a valid token. Only that token is revoked; the store is in memory.
+4. `AuthorizationFilter` applies the rules of `SecurityConfig`; rejected requests get JSON from `JsonSecurityErrorHandler`
+   (401 without a valid token, 403 without the right).
+5. The controller receives the caller with `@AuthenticationPrincipal AuthenticatedUser` and passes him to a service.
 
-- Every endpoint requires authentication, except those marked `@PublicEndpoint` (trainee and trainer registration).
-- A deactivated account is rejected with 403 unless the method is marked `@AllowInactive`.
-- A user can reach only the resource that carries his own `{username}`.
-- Services work with an already authenticated user and never check the password again.
+- Public: `POST /trainees`, `POST /trainers`, `POST /login` and the Actuator endpoints. Everything else needs a token.
+- `/trainees/{username}/**` and `/trainers/{username}/**`: only the owner of the username (`#username == authentication.name`),
+  and only with an active account (authority `ACCOUNT_ACTIVE`), except `PATCH .../active`, which a deactivated owner may call.
+- Any other endpoint needs an active account. A deactivated user can still log in, so that he can activate himself.
+- Login and the password change check the password with the `AuthenticationManager` bean
+  (`DaoAuthenticationProvider`: `AccountUserDetailsService` + BCrypt). An unknown username and a wrong password give the same 401.
+  Every check publishes an event; `AuthenticationEventListener` passes it to `AuthenticationService` (log and failure counter).
+- Brute force: `AuthenticationService` passes every result to `LoginAttemptService` (in memory, a `Clock` for tests):
+  3 failures in a row block the username for 5 minutes, a success clears the count. The `AuthenticationManager` bean is
+  `LoginBlockingAuthenticationManager`, a decorator around the `ProviderManager`: for a blocked username it throws
+  `LoginBlockedException` (429 with `Retry-After`) before the account is loaded, so an unknown username is blocked the same way.
+  A refused attempt publishes no event and is not counted.
+- Registration and login return a JWT (HS256, `sub` = username, `role`, `jti`, `iss` = `gym-crm`, 30 minutes).
+  `JwtAuthenticationFilter` loads the account with `AuthenticationService.findAccount(username, role)`: one query per request.
+  `findAccount(username)` (trainees, then trainers) is only for the login. A token without a valid role is rejected.
+- Services work with an already authenticated user and do not check the password again, except the password change:
+  `AbstractProfileService.changePassword(user, oldPassword, newPassword)` checks the old password through the
+  `PasswordVerifier` port (the same `AuthenticationManager` as the login, so failures count for the brute-force block).
+  `LoginController` calls `AccountService`, which picks the service by role; controllers do not switch on the role.
   A service checks the role (`AuthenticatedUser.requireRole`) and loads the user's own profile.
-- An unknown username and a wrong password give the same 401 response.
+- Passwords are stored only as BCrypt hashes (the random salt is inside the hash). Services hash passwords
+  through the `PasswordHasher` port and must not import Spring Security. `User.password` always holds the hash;
+  registration returns the plain generated password separately in `Registered`, once, and the database never holds it.
+  A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
+- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`.
 
 ## Errors
 
@@ -80,12 +114,14 @@ Rules:
 | Exception | HTTP status |
 | --- | --- |
 | `ValidationException`, bean validation failures | 400 |
-| `AuthenticationException` | 401 |
+| Spring Security `AuthenticationException` (wrong password at login or password change) | 401 |
 | `ForbiddenOperationException` | 403 |
 | `NotFoundException` | 404 |
+| `LoginBlockedException` (username blocked after failed password checks) | 429 with `Retry-After` |
 | Any other exception | 500 (logged at ERROR) |
 
 Spring's own errors (405, 415 and so on) go through the same handler.
+Requests rejected by the security filters never reach Spring MVC: `JsonSecurityErrorHandler` writes the same `ApiError` body for them.
 
 ## Persistence
 
@@ -103,13 +139,15 @@ Spring's own errors (405, 415 and so on) go through the same handler.
   ERROR for unexpected failures, DEBUG for details.
 - Never log passwords, tokens or the `Authorization` header. Request and response bodies and the query string
   can hold personal data: they are logged at DEBUG only (INFO has method, path, status and time),
-  with `password` and `newPassword` masked.
+  with `password`, `oldPassword`, `newPassword` and `token` masked.
 
 ## Testing
 
 - JUnit 5, Mockito, Spring MockMvc. DAO tests run on in-memory H2 with `@DataJpaTest` (base class `JpaTestBase`).
 - Services are tested with plain Mockito. Controllers are tested with `@WebMvcTest` (base class `ControllerTestBase`)
-  and mocked services.
+  and mocked services. The base class imports the real security setup: call `givenAccount(username, role, active)`
+  and send `bearer(username)` as the `Authorization` header. `SecurityRulesTest` covers the access rules.
+  `LoginAttemptService` is a mock there (nobody is blocked); stub `remainingBlock(username)` to test a blocked user.
 - Test names state the behavior, for example `getReturnsTheProfileWithTrainers`.
 - Every new behavior needs unit tests, including the rejected paths (401, 403, 404, validation).
 - Line coverage must stay at 80% or higher (JaCoCo, checked by `mvn clean verify`).

@@ -5,6 +5,8 @@ import com.epam.gymcrm.domain.model.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * Checks that required fields are filled before create/update.
  */
@@ -41,6 +43,16 @@ final class Validation {
     static void requirePositive(int value, String field) {
         if (value <= 0) {
             throw new ValidationException(field + " must be positive");
+        }
+    }
+
+    /**
+     * Rejects a value longer than maxBytes in UTF-8. Bytes are counted, not characters: a Cyrillic letter
+     * takes two bytes. A null value is accepted here; {@link #requireText} rejects it.
+     */
+    static void requireMaxBytes(String value, int maxBytes, String field) {
+        if (value != null && value.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
+            throw new ValidationException(field + " must be at most " + maxBytes + " bytes");
         }
     }
 

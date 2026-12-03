@@ -2,7 +2,6 @@ package com.epam.gymcrm.infrastructure.web;
 
 import com.epam.gymcrm.application.service.TrainerProfile;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
-import com.epam.gymcrm.domain.model.Credentials;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
 import com.epam.gymcrm.domain.model.Trainer;
@@ -15,9 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
-import java.util.Base64;
 import java.util.List;
 
 import static org.mockito.Mockito.verify;
@@ -30,14 +27,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class TrainerProfileControllerTest extends ControllerTestBase {
 
-    private static final Credentials ANNA = new Credentials("Anna.Brown", "secret12345");
+    private static final String ANNA = "Anna.Brown";
     private static final AuthenticatedUser ANNA_USER = new AuthenticatedUser(ANNA, Role.TRAINER, true);
-    private static final String ANNA_HEADER = "Basic " + Base64.getEncoder()
-            .encodeToString("Anna.Brown:secret12345".getBytes(StandardCharsets.UTF_8));
 
     @BeforeEach
     void setUp() {
-        when(authenticationService.authenticateAndLoad(ANNA)).thenReturn(new AuthenticatedUser(ANNA, Role.TRAINER, true));
+        givenAccount(ANNA, Role.TRAINER, true);
     }
 
     private static Trainer trainer(String firstName, boolean active) {
@@ -54,7 +49,7 @@ class TrainerProfileControllerTest extends ControllerTestBase {
     void getReturnsTheProfileWithTrainees() throws Exception {
         when(trainerService.getProfile(ANNA_USER)).thenReturn(new TrainerProfile(trainer("Anna", true), List.of(john())));
 
-        mockMvc.perform(get("/trainers/Anna.Brown").header(HttpHeaders.AUTHORIZATION, ANNA_HEADER))
+        mockMvc.perform(get("/trainers/Anna.Brown").header(HttpHeaders.AUTHORIZATION, bearer(ANNA)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("Anna.Brown"))
                 .andExpect(jsonPath("$.firstName").value("Anna"))
@@ -71,7 +66,7 @@ class TrainerProfileControllerTest extends ControllerTestBase {
 
     @Test
     void getOfAnotherUserIs403() throws Exception {
-        mockMvc.perform(get("/trainers/Bob.White").header(HttpHeaders.AUTHORIZATION, ANNA_HEADER))
+        mockMvc.perform(get("/trainers/Bob.White").header(HttpHeaders.AUTHORIZATION, bearer(ANNA)))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(trainerService);
@@ -83,7 +78,7 @@ class TrainerProfileControllerTest extends ControllerTestBase {
                 .thenReturn(new TrainerProfile(trainer("Annie", false), List.of()));
 
         mockMvc.perform(put("/trainers/Anna.Brown")
-                        .header(HttpHeaders.AUTHORIZATION, ANNA_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"firstName":"Annie","lastName":"Braun","isActive":false,"specializationId":3}
@@ -104,7 +99,7 @@ class TrainerProfileControllerTest extends ControllerTestBase {
     })
     void updateRejectsMissingRequiredFields(String body) throws Exception {
         mockMvc.perform(put("/trainers/Anna.Brown")
-                        .header(HttpHeaders.AUTHORIZATION, ANNA_HEADER)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(ANNA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
