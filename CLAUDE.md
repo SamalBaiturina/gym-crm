@@ -15,6 +15,10 @@ Independent Maven projects in one repository (no parent POM, each is built from 
   the `TrainerWorkloadRepository` port), `infrastructure` (`InMemoryTrainerWorkloadRepository` on a `ConcurrentHashMap`).
   A change of one trainer goes through `TrainerWorkloadRepository.compute`, so two updates of the same trainer never overwrite each other.
   The minutes of a month never go below zero; a month or year left with zero minutes is removed.
+  REST API (`infrastructure.web`): `WorkloadController` under `/api/v1/workloads` (`POST` an added or deleted training, `GET /{username}`,
+  `GET /{username}/years/{year}/months/{month}`), DTOs in `dto`, `GlobalExceptionHandler` and `ApiError` in `error` (same JSON errors as Gym CRM,
+  never a stack trace), `TransactionIdFilter` and `RestCallLoggingFilter` in `logging`. `TransactionIdFilter` keeps the `X-Transaction-Id`
+  sent by Gym CRM, so one operation has the same id in the logs of both services.
 
 Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
 (Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.
