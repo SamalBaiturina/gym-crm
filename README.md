@@ -3,6 +3,17 @@
 Gym CRM built with Spring Boot and Hibernate (JPA) on PostgreSQL.
 Manages trainees, trainers and trainings through a REST API.
 
+## Repository layout
+
+The repository holds independent Spring Boot applications, each with its own `pom.xml`:
+
+| Folder | Application | Port |
+| --- | --- | --- |
+| `/` (root) | Gym CRM, the main service described in this file | 8080 |
+| `eureka-server/` | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
+
+Each application is built and run from its own folder. See `eureka-server/README.md` for the discovery server.
+
 ## Tech stack
 
 - Java 21, Maven

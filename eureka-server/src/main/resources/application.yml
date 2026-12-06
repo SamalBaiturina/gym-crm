@@ -1,0 +1,30 @@
+server:
+  port: ${SERVER_PORT:8761}
+
+spring:
+  application:
+    name: eureka-server
+
+eureka:
+  instance:
+    # the host name the server reports about itself; in Docker it is the Compose service name
+    hostname: ${EUREKA_HOSTNAME:localhost}
+  client:
+    # a single server: it does not register in itself and does not copy a registry from other servers
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # with only a few instances, self-preservation would keep dead ones in the registry; drop them instead
+    enable-self-preservation: false
+    # how often instances without a heartbeat are removed
+    eviction-interval-timer-in-ms: 10000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true

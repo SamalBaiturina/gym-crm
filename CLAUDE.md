@@ -3,6 +3,16 @@
 Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Spring Security (JWT), Hibernate (JPA), PostgreSQL.
 This file is the technical context for AI assistants. Setup instructions and the API reference are in `README.md`.
 
+## Repository layout
+
+Independent Maven projects in one repository (no parent POM, each is built from its own folder):
+
+- `/` (root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
+- `eureka-server/`: Eureka Discovery Server (`@EnableEurekaServer`, port 8761). No business code; it does not register itself.
+
+Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
+(Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.
+
 ## Build and test
 
 | Task | Command |
