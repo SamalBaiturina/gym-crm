@@ -9,6 +9,12 @@ Independent Maven projects in one repository (no parent POM, each is built from 
 
 - `/` (root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
 - `eureka-server/`: Eureka Discovery Server (`@EnableEurekaServer`, port 8761). No business code; it does not register itself.
+- `trainer-workload-service/`: Trainer Workload service (package `com.epam.gymcrm.workload`). Keeps each trainer's training
+  minutes per year and month in memory. Same hexagonal layout as Gym CRM: `domain` (records `TrainerWorkload`, `YearSummary`,
+  `MonthSummary`, `ActionType`, exceptions), `application` (`WorkloadService`, the `WorkloadUpdate` command,
+  the `TrainerWorkloadRepository` port), `infrastructure` (`InMemoryTrainerWorkloadRepository` on a `ConcurrentHashMap`).
+  A change of one trainer goes through `TrainerWorkloadRepository.compute`, so two updates of the same trainer never overwrite each other.
+  The minutes of a month never go below zero; a month or year left with zero minutes is removed.
 
 Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
 (Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.

@@ -11,8 +11,10 @@ The repository holds independent Spring Boot applications, each with its own `po
 | --- | --- | --- |
 | `/` (root) | Gym CRM, the main service described in this file | 8080 |
 | `eureka-server/` | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
+| `trainer-workload-service/` | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
 
-Each application is built and run from its own folder. See `eureka-server/README.md` for the discovery server.
+Each application is built and run from its own folder. See `eureka-server/README.md` for the discovery server
+and `trainer-workload-service/README.md` for the workload service.
 
 ## Tech stack
 
