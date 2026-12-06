@@ -19,6 +19,12 @@ Independent Maven projects in one repository (no parent POM, each is built from 
   `GET /{username}/years/{year}/months/{month}`), DTOs in `dto`, `GlobalExceptionHandler` and `ApiError` in `error` (same JSON errors as Gym CRM,
   never a stack trace), `TransactionIdFilter` and `RestCallLoggingFilter` in `logging`. `TransactionIdFilter` keeps the `X-Transaction-Id`
   sent by Gym CRM, so one operation has the same id in the logs of both services.
+  Security (`infrastructure.security`): an OAuth 2.0 resource server. Every API call needs a service token from Gym CRM
+  in `Authorization: Bearer`: a JWT signed with HS256 and the shared secret `workload.security.jwt.secret` (`SERVICE_JWT_SECRET`,
+  at least 32 bytes, a default only in the `local` profile, which is the default profile), with `iss` = `gym-crm` and
+  `aud` = `trainer-workload-service`. Scope `workload.write` may `POST`, `workload.read` may `GET`; `/actuator/health` and `/actuator/info`
+  are open. `JsonSecurityErrorHandler` answers 401 and 403 in the `ApiError` format. Controller tests use `jwt()` from
+  spring-security-test; `SecurityIntegrationTest` checks real tokens (wrong secret, issuer, audience, expired).
 
 Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
 (Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.
