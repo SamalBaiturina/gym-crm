@@ -77,6 +77,12 @@
             <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
         </dependency>
 
+        <!-- Circuit breaker for the calls to the Trainer Workload service (Spring Cloud CircuitBreaker on Resilience4j) -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+        </dependency>
+
         <!-- Health checks and metrics -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

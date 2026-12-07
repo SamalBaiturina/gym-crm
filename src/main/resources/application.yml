@@ -10,6 +10,14 @@ spring:
       ddl-auto: validate
     # services map entities to domain objects inside a transaction, no lazy loading in controllers
     open-in-view: false
+  cloud:
+    circuitbreaker:
+      resilience4j:
+        # the HTTP timeouts below limit a call, so the call stays on the request's thread
+        disable-time-limiter: true
+      bulkhead:
+        resilience4j:
+          enabled: false
 
 management:
   endpoints:
@@ -51,6 +59,11 @@ gymcrm:
       audience: trainer-workload-service
       # a short lifetime: a new token is made for every call
       expiration: 5m
+    timeout:
+      # how long to wait for the connection to open
+      connect: 2s
+      # how long to wait for the answer; a slower call counts as a failure of the circuit breaker
+      read: 3s
 
 eureka:
   client:
@@ -60,3 +73,27 @@ eureka:
   instance:
     # register the IP address, not the host name: a container's host name is not known to the other containers
     prefer-ip-address: true
+
+# The circuit breaker "workload" around the calls to the Trainer Workload service
+resilience4j:
+  circuitbreaker:
+    instances:
+      workload:
+        # the failure rate is counted over the last 10 calls, once at least 4 calls were made
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 4
+        # half of them failed (an error, a timeout, a refused connection) -> OPEN: no calls at all
+        failure-rate-threshold: 50
+        # calls slower than 2 s count too, when half of the calls are that slow
+        slow-call-duration-threshold: 2s
+        slow-call-rate-threshold: 50
+        # after 20 s in OPEN -> HALF_OPEN: 2 trial calls decide between CLOSED and OPEN
+        wait-duration-in-open-state: 20s
+        automatic-transition-from-open-to-half-open-enabled: true
+        permitted-number-of-calls-in-half-open-state: 2
+  timelimiter:
+    instances:
+      workload:
+        # a safety net in case the time limiter is on: longer than the HTTP read timeout
+        timeout-duration: 5s

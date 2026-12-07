@@ -207,6 +207,11 @@ In a real deployment they must be closed from outside (a separate management por
 Gym CRM reports every added or deleted training to the Trainer Workload service (`trainer-workload-service/`),
 which counts each trainer's training minutes per month.
 
+- `POST /trainings` reports the new training (`ADD`).
+- `DELETE /trainees/{username}` deletes the trainee's trainings by cascade and reports the ones that have not taken place
+  yet, today or later (`DELETE`): their minutes leave the trainers' workload. Past trainings stay counted, the trainers did work them.
+- The report is sent after the database transaction commits, so a rolled-back change is never reported.
+
 - Both services register in the Eureka Discovery Server (`eureka-server/`). Gym CRM calls
   `http://trainer-workload-service/api/v1/workloads`: the Spring Cloud load balancer turns the logical name into
   the address of a live instance from the registry, so no host or port of the other service is configured.
@@ -216,6 +221,15 @@ which counts each trainer's training minutes per month.
 - Every call carries the transaction id of the current request in `X-Transaction-Id`, so one operation has the same id
   in the logs of both services.
 - The `local` profile has a development `SERVICE_JWT_SECRET`, the same as the workload service's; every other profile requires it.
+
+When the Trainer Workload service is slow or down, Gym CRM keeps working:
+
+- Timeouts: 2 seconds to connect, 3 seconds to get the answer (`gymcrm.workload.timeout.*`).
+- Circuit breaker `workload` (Resilience4j through Spring Cloud CircuitBreaker): when at least half of the last 10 calls
+  (at least 4) failed or took longer than 2 seconds, it opens and the calls are not tried for 20 seconds; then 2 trial calls
+  decide whether it closes again. Settings: `resilience4j.circuitbreaker.instances.workload`.
+- Fallback: a failed or skipped call is logged at WARN with the training it was about. The user's request still succeeds
+  (the training is saved, the trainee is deleted); only that workload report is lost.
 
 Start the services locally in this order: `eureka-server`, `trainer-workload-service`, then Gym CRM
 (`mvn spring-boot:run` in each folder). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and

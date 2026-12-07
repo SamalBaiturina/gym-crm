@@ -1,6 +1,11 @@
 package com.epam.gymcrm.application.service;
 
+import com.epam.gymcrm.application.port.out.TraineeDao;
+import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.TrainingDao;
+import com.epam.gymcrm.application.port.out.UsageMetrics;
+import com.epam.gymcrm.application.port.out.WorkloadChange;
+import com.epam.gymcrm.application.port.out.WorkloadReporter;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
 import com.epam.gymcrm.domain.model.Role;
@@ -19,9 +24,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -36,6 +45,14 @@ class TrainingServiceTest {
 
     @Mock
     private TrainingDao trainingDao;
+    @Mock
+    private TraineeDao traineeDao;
+    @Mock
+    private TrainerDao trainerDao;
+    @Mock
+    private UsageMetrics usageMetrics;
+    @Mock
+    private WorkloadReporter workloadReporter;
     @InjectMocks
     private TrainingService service;
 
@@ -49,6 +66,30 @@ class TrainingServiceTest {
 
     private Training training() {
         return new Training(1L, trainee(), trainer(), "Yoga", new TrainingType("YOGA"), DATE, 60);
+    }
+
+    // ---------- add ----------
+
+    @Test
+    void addTraining_savesItAndReportsItsMinutesToTheWorkload() {
+        when(traineeDao.findByUsername("John.Smith")).thenReturn(Optional.of(trainee()));
+        when(trainerDao.findByUsername("Anna.Brown")).thenReturn(Optional.of(trainer()));
+        when(trainingDao.save(any(Training.class))).thenReturn(training());
+
+        Training saved = service.addTraining(
+                new AddTrainingCommand("John.Smith", "John.Smith", "Anna.Brown", "Yoga", DATE, 60));
+
+        assertEquals(1L, saved.id());
+        verify(usageMetrics).trainingAdded();
+        verify(workloadReporter).report(new WorkloadChange("Anna.Brown", "Anna", "Brown", true,
+                DATE, 60, WorkloadChange.Action.ADD));
+    }
+
+    @Test
+    void addTraining_byAnOutsider_isForbiddenAndReportsNothing() {
+        assertThrows(ForbiddenOperationException.class, () -> service.addTraining(
+                new AddTrainingCommand("Someone.Else", "John.Smith", "Anna.Brown", "Yoga", DATE, 60)));
+        verifyNoInteractions(trainingDao, workloadReporter);
     }
 
     // ---------- lists ----------

@@ -5,6 +5,7 @@ import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.TrainingDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
+import com.epam.gymcrm.application.port.out.WorkloadReporter;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
 import com.epam.gymcrm.domain.model.Role;
@@ -55,6 +56,8 @@ class ServiceLoggingTest {
     private PasswordGenerator passwordGenerator;
     @Mock
     private UsageMetrics usageMetrics;
+    @Mock
+    private WorkloadReporter workloadReporter;
     @InjectMocks
     private TrainingService trainingService;
     @InjectMocks

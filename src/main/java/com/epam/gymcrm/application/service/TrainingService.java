@@ -4,6 +4,8 @@ import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
 import com.epam.gymcrm.application.port.out.TrainingDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
+import com.epam.gymcrm.application.port.out.WorkloadChange;
+import com.epam.gymcrm.application.port.out.WorkloadReporter;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
@@ -21,7 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-/** Adding trainings and listing them for a trainee or a trainer. */
+/**
+ * Adding trainings and listing them for a trainee or a trainer. Every added training is reported to the
+ * Trainer Workload service through the {@link WorkloadReporter} port.
+ */
 @Service
 public class TrainingService {
 
@@ -31,6 +36,7 @@ public class TrainingService {
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
     private UsageMetrics usageMetrics;
+    private WorkloadReporter workloadReporter;
 
     @Autowired
     public void setTrainingDao(TrainingDao trainingDao) {
@@ -52,11 +58,17 @@ public class TrainingService {
         this.usageMetrics = usageMetrics;
     }
 
+    @Autowired
+    public void setWorkloadReporter(WorkloadReporter workloadReporter) {
+        this.workloadReporter = workloadReporter;
+    }
+
     /**
      * Adds a training between the trainee and the trainer found by username. The training type is
      * the trainer's specialization. The caller must be the trainee or the trainer of the training.
      * The caller has already proved who he is (the web layer authenticates him),
-     * so no password is passed here.
+     * so no password is passed here. The training's minutes are reported to the Trainer Workload service;
+     * if that service cannot be reached, the training is still saved.
      *
      * @throws ForbiddenOperationException if the caller is neither the trainee nor the trainer
      */
@@ -83,6 +95,7 @@ public class TrainingService {
         log.info("Added training id={}, trainer={}, trainee={}",
                 saved.id(), command.trainerUsername(), command.traineeUsername());
         usageMetrics.trainingAdded();
+        workloadReporter.report(WorkloadChange.of(saved, WorkloadChange.Action.ADD));
         return saved;
     }
 

@@ -79,7 +79,7 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
-| `infrastructure.workload` | Client of the Trainer Workload service: `WorkloadClientConfig` (`@LoadBalanced` `RestClient.Builder`, the `workloadRestClient` bean), `WorkloadClientProperties` (`gymcrm.workload.*`), `ServiceTokenIssuer` (service JWTs), `RestWorkloadReporter` (implements `WorkloadReporter`), `WorkloadRequest` (the body of the workload API) |
+| `infrastructure.workload` | Client of the Trainer Workload service: `WorkloadClientConfig` (`@LoadBalanced` `RestClient.Builder`, the `workloadRestClient` bean), `WorkloadClientProperties` (`gymcrm.workload.*`), `ServiceTokenIssuer` (service JWTs), `RestWorkloadReporter` (the HTTP call), `ResilientWorkloadReporter` (`@Primary` implementation of `WorkloadReporter`: a decorator with the after-commit send, the circuit breaker and the fallback), `WorkloadTimeouts` (`gymcrm.workload.timeout.*`), `WorkloadRequest` (the body of the workload API) |
 | `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
@@ -134,7 +134,7 @@ Rules:
   through the `PasswordHasher` port and must not import Spring Security. `User.password` always holds the hash;
   registration returns the plain generated password separately in `Registered`, once, and the database never holds it.
   A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
-- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`.
+- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`; `TrainingService` and `TraineeService` tests need `@Mock WorkloadReporter` (and `TraineeService` tests `@Mock TrainingDao`).
 
 ## Trainer Workload integration
 
@@ -146,7 +146,15 @@ Rules:
   a different secret from `JWT_SECRET`; the `local` profile has a default equal to the workload service's), `iss` and `sub` = `gym-crm`,
   `aud` = `gymcrm.workload.token.audience`, scope `workload.write`, lifetime `gymcrm.workload.token.expiration` (5 minutes).
 - The transaction id from the MDC goes out in `X-Transaction-Id`; without one the header is not sent.
-- A failed call throws `RestClientException`; the services do not call the port yet (timeouts and the circuit breaker come with that).
+- The services get `ResilientWorkloadReporter` (`@Primary`), a decorator around `RestWorkloadReporter`:
+  inside a transaction it sends after the commit (`TransactionSynchronization.afterCommit`), so a rollback reports nothing;
+  the call runs in the Spring Cloud circuit breaker `workload` (Resilience4j, `resilience4j.circuitbreaker.instances.workload`);
+  a failed or not permitted call ends in the fallback, a WARN log line, and is never thrown to the service.
+  The MDC is copied into the call, so the transaction id survives a thread change.
+- Timeouts come from the HTTP client (`SimpleClientHttpRequestFactory`, `gymcrm.workload.timeout.connect` 2 s, `read` 3 s);
+  the Resilience4j time limiter and bulkhead are off (`spring.cloud.circuitbreaker.*`), so the call runs on the request's thread.
+- `TrainingService.addTraining` reports `ADD` for the saved training. `TraineeService.delete` loads the trainee's trainings
+  from today on (its `Clock`, replaceable in tests), deletes the trainee and reports `DELETE` for each of them; past trainings stay counted.
 - Tests: `RestWorkloadReporterTest` uses `MockRestServiceServer` bound to a plain `RestClient.Builder` (no Eureka);
   `ServiceTokenIssuerTest` decodes the tokens with the shared secret.
 

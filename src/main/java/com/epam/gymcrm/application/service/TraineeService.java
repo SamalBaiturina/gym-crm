@@ -3,11 +3,16 @@ package com.epam.gymcrm.application.service;
 import com.epam.gymcrm.application.port.out.ProfileDao;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
+import com.epam.gymcrm.application.port.out.TrainingDao;
+import com.epam.gymcrm.application.port.out.WorkloadChange;
+import com.epam.gymcrm.application.port.out.WorkloadReporter;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
+import com.epam.gymcrm.domain.model.TraineeTrainingCriteria;
 import com.epam.gymcrm.domain.model.Trainer;
+import com.epam.gymcrm.domain.model.Training;
 import com.epam.gymcrm.domain.model.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +35,10 @@ public class TraineeService extends AbstractProfileService<Trainee> {
 
     private TraineeDao traineeDao;
     private TrainerDao trainerDao;
+    private TrainingDao trainingDao;
+    private WorkloadReporter workloadReporter;
+    /** Decides which trainings are still ahead; replaced in tests. */
+    private Clock clock = Clock.systemDefaultZone();
 
     public TraineeService() {
         super(Role.TRAINEE);
@@ -41,6 +52,21 @@ public class TraineeService extends AbstractProfileService<Trainee> {
     @Autowired
     public void setTrainerDao(TrainerDao trainerDao) {
         this.trainerDao = trainerDao;
+    }
+
+    @Autowired
+    public void setTrainingDao(TrainingDao trainingDao) {
+        this.trainingDao = trainingDao;
+    }
+
+    @Autowired
+    public void setWorkloadReporter(WorkloadReporter workloadReporter) {
+        this.workloadReporter = workloadReporter;
+    }
+
+    /** For tests: a fixed "today". */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 
     @Override
@@ -62,12 +88,21 @@ public class TraineeService extends AbstractProfileService<Trainee> {
                 command.dateOfBirth(), command.address()));
     }
 
-    /** Deletes the trainee; trainings are deleted by cascade. */
+    /**
+     * Deletes the trainee; trainings are deleted by cascade. The trainings that have not taken place yet
+     * (today or later) are reported to the Trainer Workload service as deleted, so their minutes leave the
+     * trainers' workload. Past trainings stay counted: the trainers did work those hours.
+     */
     @Transactional
     public void delete(AuthenticatedUser user) {
         Trainee trainee = load(user);
+        List<Training> upcoming = trainingDao.findForTrainee(user.username(),
+                new TraineeTrainingCriteria(LocalDate.now(clock), null, null, null));
         traineeDao.delete(trainee);
-        log.info("Deleted trainee username={}", user.username());
+        upcoming.forEach(training ->
+                workloadReporter.report(WorkloadChange.of(training, WorkloadChange.Action.DELETE)));
+        log.info("Deleted trainee username={}, upcoming trainings taken off the workload: {}",
+                user.username(), upcoming.size());
     }
 
     @Transactional(readOnly = true)
