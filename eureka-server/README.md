@@ -18,6 +18,9 @@ mvn spring-boot:run
 - Dashboard with the registered services: http://localhost:8761
 - Health: http://localhost:8761/actuator/health
 
+In Docker it runs as the `eureka-server` container of the root `compose.yml` (see the root `README.md`);
+the other containers reach it at `http://eureka-server:8761/eureka/`.
+
 ## Test
 
 ```

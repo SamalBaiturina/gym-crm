@@ -78,10 +78,24 @@ An executable jar is built with `mvn clean package` and started with `java -jar 
 
 ## Docker
 
-The application and its PostgreSQL database run in two containers described in `compose.yml`.
-The application uses the `dev` profile and connects to the database by the Compose service name `db`.
-All settings come from environment variables; no credentials are stored in the `Dockerfile`, in the image or in git.
-The image is built in two stages (Maven build, then a JRE image) and the application runs as a non-root user.
+All four parts of the system run in containers described in `compose.yml`:
+
+| Container | Compose service | What it is | Published port |
+| --- | --- | --- | --- |
+| `gym-crm-db` | `db` | PostgreSQL 16 with the `gymcrm_dev` database | none |
+| `gym-crm-eureka` | `eureka-server` | Eureka Discovery Server | 8761 (dashboard) |
+| `gym-crm-workload` | `trainer-workload-service` | Trainer Workload service | none |
+| `gym-crm-app` | `app` | Gym CRM | 8080 |
+
+- Each application has its own `Dockerfile` in its folder. The images are built in two stages (Maven build, then a JRE image)
+  and run as a non-root user.
+- The services find Eureka by its Compose service name (`EUREKA_URL=http://eureka-server:8761/eureka/`) and each other by
+  their names in Eureka. No IP address or host of another service is configured anywhere.
+- Every container has a health check on `/actuator/health` (`pg_isready` for the database). The start order follows them
+  (`depends_on` with `condition: service_healthy`): the database and Eureka first, then the Trainer Workload service, then Gym CRM.
+- The Trainer Workload service publishes no port: only Gym CRM calls it, inside the Compose network.
+- Gym CRM and the Trainer Workload service use the `dev` profile, so every secret must come from the environment.
+  No credentials are stored in a `Dockerfile`, in an image or in git.
 
 Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
 
@@ -91,8 +105,13 @@ Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
 cp .env.example .env
 ```
 
-Open `.env` and set `DB_PASSWORD` and `JWT_SECRET`. The secret signs the tokens and must be at least 32 characters long;
-generate a random one with:
+Open `.env` and set:
+
+- `DB_PASSWORD`: the password of the database user `postgres`.
+- `JWT_SECRET`: signs the users' tokens.
+- `SERVICE_JWT_SECRET`: signs the service tokens between Gym CRM and the Trainer Workload service; it must differ from `JWT_SECRET`.
+
+Both secrets must be at least 32 characters long; generate a random one with:
 
 ```
 openssl rand -base64 48
@@ -107,38 +126,68 @@ docker compose up -d --build
 ```
 
 On the first start PostgreSQL creates the `gymcrm_dev` database and runs `src/main/resources/db/schema.sql`.
-The application starts when the database is healthy, so allow about 40 seconds.
+The containers start one after another as their dependencies become healthy, so allow about two minutes.
 
 ### Verify
 
 ```
 docker compose ps
 curl localhost:8080/actuator/health
-curl -X POST localhost:8080/trainees -H "Content-Type: application/json" \
-  -d '{"firstName":"John","lastName":"Smith","dateOfBirth":"2000-01-01","address":"Astana"}'
 ```
 
-Both containers must be `healthy` and the health response must contain `"status":"UP"`.
-The registration returns the generated username and password and a token, see [REST API](#rest-api) for the other calls.
+All four containers must be `healthy`. The Eureka dashboard at http://localhost:8761 lists `GYM-CRM` and
+`TRAINER-WORKLOAD-SERVICE`.
+
+Register a trainer and a trainee and add a training, then check that the Trainer Workload service received it:
+
+```
+TRAINER=$(curl -s -X POST localhost:8080/trainers -H "Content-Type: application/json" \
+  -d '{"firstName":"Lena","lastName":"Orlova","specializationId":2}')
+TRAINER_USERNAME=$(echo "$TRAINER" | sed 's/.*"username":"\([^"]*\)".*/\1/')
+TRAINEE=$(curl -s -X POST localhost:8080/trainees -H "Content-Type: application/json" \
+  -d '{"firstName":"Max","lastName":"Kim","dateOfBirth":"2000-01-01","address":"Astana"}')
+TRAINEE_USERNAME=$(echo "$TRAINEE" | sed 's/.*"username":"\([^"]*\)".*/\1/')
+TOKEN=$(echo "$TRAINEE" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+
+curl -i -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/trainings \
+  -H "Content-Type: application/json" -H "X-Transaction-Id: docker-add-1" \
+  -d "{\"traineeUsername\":\"$TRAINEE_USERNAME\",\"trainerUsername\":\"$TRAINER_USERNAME\",\"trainingName\":\"Yoga\",\"trainingDate\":\"2027-01-15\",\"trainingDuration\":60}"
+
+docker logs gym-crm-workload | grep docker-add-1
+```
+
+The log line `[docker-add-1] ... ADD 60 min for trainer ...` shows that the training reached the workload service
+with the same transaction id.
+
+To see the circuit breaker, stop the workload service and add a few more trainings: they are still saved (`200`),
+and Gym CRM logs a WARN for each report it could not send.
+
+```
+docker compose stop trainer-workload-service
+docker logs gym-crm-app | grep "Workload service unavailable"
+docker compose start trainer-workload-service
+```
 
 ### Logs and shell
 
 ```
-docker logs gym-crm-app            # add -f to follow
+docker logs gym-crm-app            # add -f to follow; gym-crm-workload, gym-crm-eureka, gym-crm-db likewise
 docker compose logs
 docker exec -it gym-crm-app sh
 ```
 
-The application writes its logs to standard output.
+The applications write their logs to standard output.
 
 ### Stop and restart
 
 ```
-docker compose stop app            # stop only the application
-docker compose start app           # start it again, it reconnects to the database
+docker compose stop app            # stop only Gym CRM
+docker compose start app           # start it again, it reconnects to the database and to Eureka
 docker compose down                # remove the containers, the data stays in the pgdata volume
 docker compose down -v             # also delete the database data
 ```
+
+The Trainer Workload service keeps its data in memory, so its minutes are lost when its container stops.
 
 ## Environments
 
@@ -232,7 +281,7 @@ When the Trainer Workload service is slow or down, Gym CRM keeps working:
   (the training is saved, the trainee is deleted); only that workload report is lost.
 
 Start the services locally in this order: `eureka-server`, `trainer-workload-service`, then Gym CRM
-(`mvn spring-boot:run` in each folder). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
+(`mvn spring-boot:run` in each folder), or all of them at once with Docker, see [Docker](#docker). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
 `TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 
 ## REST API

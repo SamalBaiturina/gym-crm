@@ -39,6 +39,7 @@ Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release
 | Build | `mvn clean package` |
 | Run the application | `mvn spring-boot:run` |
 | Tests and the 80% coverage check | `mvn clean verify` |
+| Run all services in Docker | `docker compose up -d --build` (settings in `.env`, see `.env.example`) |
 
 - Database: PostgreSQL, database `gymcrm`. `src/main/resources/db/schema.sql` creates the tables
   and inserts the training types.
@@ -46,6 +47,18 @@ Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release
 - Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate`: it checks the schema and never changes it.
 - Tests use in-memory H2. The JaCoCo report is written to `target/site/jacoco` during `mvn test`;
   the 80% line coverage check runs in `mvn verify`.
+
+## Docker
+
+- `compose.yml` runs four containers: `db` (PostgreSQL), `eureka-server`, `trainer-workload-service` and `app` (Gym CRM).
+  Each application has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its folder and its own
+  `.dockerignore`. The root `.dockerignore` excludes `eureka-server/` and `trainer-workload-service/` from the Gym CRM build.
+- Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET`. Gym CRM and the
+  Trainer Workload service run with the `dev` profile, so none of them has a default value there.
+- The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` (the Compose service name) and each other by their
+  names in Eureka. Never put an IP address or a host of another service into a configuration.
+- Every container has a health check; `depends_on` with `condition: service_healthy` starts the database and Eureka first,
+  then the Trainer Workload service, then Gym CRM. Only 8080 (Gym CRM) and 8761 (Eureka) are published.
 
 ## Configuration
 
