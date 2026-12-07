@@ -9,6 +9,7 @@ Independent Maven projects in one repository (no parent POM, each is built from 
 
 - `/` (root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
 - `eureka-server/`: Eureka Discovery Server (`@EnableEurekaServer`, port 8761). No business code; it does not register itself.
+  Gym CRM and the Trainer Workload service register in it.
 - `trainer-workload-service/`: Trainer Workload service (package `com.epam.gymcrm.workload`). Keeps each trainer's training
   minutes per year and month in memory. Same hexagonal layout as Gym CRM: `domain` (records `TrainerWorkload`, `YearSummary`,
   `MonthSummary`, `ActionType`, exceptions), `application` (`WorkloadService`, the `WorkloadUpdate` command,
@@ -25,6 +26,7 @@ Independent Maven projects in one repository (no parent POM, each is built from 
   `aud` = `trainer-workload-service`. Scope `workload.write` may `POST`, `workload.read` may `GET`; `/actuator/health` and `/actuator/info`
   are open. `JsonSecurityErrorHandler` answers 401 and 403 in the `ApiError` format. Controller tests use `jwt()` from
   spring-security-test; `SecurityIntegrationTest` checks real tokens (wrong secret, issuer, audience, expired).
+  It is a Eureka client registered as `trainer-workload-service`; the `@SpringBootTest` tests set `eureka.client.enabled=false`.
 
 Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
 (Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.
@@ -72,11 +74,12 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | --- | --- |
 | `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `WorkloadReporter` and `WorkloadChange` (reporting an added or deleted training to the Trainer Workload service), `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
 | `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `Registered` (registration result: profile + generated password), `AuthenticationService` (finds the account of a username, records password checks), `AccountService` (password change through the service of the caller's role), `LoginAttemptService` (brute-force protection) |
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
+| `infrastructure.workload` | Client of the Trainer Workload service: `WorkloadClientConfig` (`@LoadBalanced` `RestClient.Builder`, the `workloadRestClient` bean), `WorkloadClientProperties` (`gymcrm.workload.*`), `ServiceTokenIssuer` (service JWTs), `RestWorkloadReporter` (implements `WorkloadReporter`), `WorkloadRequest` (the body of the workload API) |
 | `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
@@ -132,6 +135,20 @@ Rules:
   registration returns the plain generated password separately in `Registered`, once, and the database never holds it.
   A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
 - A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`.
+
+## Trainer Workload integration
+
+- Gym CRM and the Trainer Workload service are Eureka clients (`spring-cloud-starter-netflix-eureka-client`, registry at
+  `eureka.client.service-url.defaultZone` = `EUREKA_URL`, default `http://localhost:8761/eureka/`, `prefer-ip-address: true`).
+- `RestWorkloadReporter` posts a `WorkloadRequest` to `gymcrm.workload.base-url` + `/api/v1/workloads`. The base URL is the logical
+  name `http://trainer-workload-service`; the `@LoadBalanced` builder resolves it through Eureka. Never configure a host or port of the service.
+- Every call gets a new token from `ServiceTokenIssuer`: HS256 with `gymcrm.workload.token.secret` (`SERVICE_JWT_SECRET`, at least 32 bytes,
+  a different secret from `JWT_SECRET`; the `local` profile has a default equal to the workload service's), `iss` and `sub` = `gym-crm`,
+  `aud` = `gymcrm.workload.token.audience`, scope `workload.write`, lifetime `gymcrm.workload.token.expiration` (5 minutes).
+- The transaction id from the MDC goes out in `X-Transaction-Id`; without one the header is not sent.
+- A failed call throws `RestClientException`; the services do not call the port yet (timeouts and the circuit breaker come with that).
+- Tests: `RestWorkloadReporterTest` uses `MockRestServiceServer` bound to a plain `RestClient.Builder` (no Eureka);
+  `ServiceTokenIssuerTest` decodes the tokens with the shared secret.
 
 ## Errors
 

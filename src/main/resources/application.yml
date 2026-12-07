@@ -41,3 +41,22 @@ gymcrm:
   cors:
     # web pages (scheme://host:port) that may call the API from a browser, comma-separated
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  # the Trainer Workload service, reached by its logical name in Eureka
+  workload:
+    base-url: http://trainer-workload-service
+    token:
+      # signs the service tokens; shared only with the Trainer Workload service, not the users' JWT_SECRET
+      secret: ${SERVICE_JWT_SECRET}
+      # the service the token is meant for (aud)
+      audience: trainer-workload-service
+      # a short lifetime: a new token is made for every call
+      expiration: 5m
+
+eureka:
+  client:
+    # where the registry is; in Docker the Compose service name of Eureka
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+  instance:
+    # register the IP address, not the host name: a container's host name is not known to the other containers
+    prefer-ip-address: true

@@ -38,6 +38,7 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
 - `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean), `SpringPasswordHasher`, the implementation of `PasswordHasher`, and `AuthenticationManagerPasswordVerifier`, the implementation of `PasswordVerifier`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
+- `infrastructure.workload` - the client of the Trainer Workload service: `RestWorkloadReporter` (implements the `WorkloadReporter` port), `ServiceTokenIssuer` (service tokens), `WorkloadClientConfig` (the load-balanced `RestClient`)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
 Ports that change data (`delete`, `updateTrainers`, saving a `Training`) take domain objects instead of ids, so a row loaded by a service is not loaded again by the DAO.
@@ -200,6 +201,25 @@ A counter starts at 0 when the application starts and grows until the next resta
 
 The Actuator endpoints do not need a token and are not written to the REST call log.
 In a real deployment they must be closed from outside (a separate management port or a firewall).
+
+## Trainer Workload integration
+
+Gym CRM reports every added or deleted training to the Trainer Workload service (`trainer-workload-service/`),
+which counts each trainer's training minutes per month.
+
+- Both services register in the Eureka Discovery Server (`eureka-server/`). Gym CRM calls
+  `http://trainer-workload-service/api/v1/workloads`: the Spring Cloud load balancer turns the logical name into
+  the address of a live instance from the registry, so no host or port of the other service is configured.
+- Every call carries a service token in `Authorization: Bearer`: a JWT signed with HS256 and `SERVICE_JWT_SECRET`,
+  a secret shared only by the two services (not `JWT_SECRET`), with `iss` = `gym-crm`, `aud` = `trainer-workload-service`,
+  scope `workload.write`, valid for 5 minutes. A new token is made for every call.
+- Every call carries the transaction id of the current request in `X-Transaction-Id`, so one operation has the same id
+  in the logs of both services.
+- The `local` profile has a development `SERVICE_JWT_SECRET`, the same as the workload service's; every other profile requires it.
+
+Start the services locally in this order: `eureka-server`, `trainer-workload-service`, then Gym CRM
+(`mvn spring-boot:run` in each folder). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
+`TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 
 ## REST API
 
