@@ -5,16 +5,16 @@ Manages trainees, trainers and trainings through a REST API.
 
 ## Repository layout
 
-The repository holds independent Spring Boot applications, each with its own `pom.xml`:
+Gym CRM is one of three microservices of the system, and each has its own repository:
 
-| Folder | Application | Port |
+| Repository | Service | Port |
 | --- | --- | --- |
-| `/` (root) | Gym CRM, the main service described in this file | 8080 |
-| `eureka-server/` | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
-| `trainer-workload-service/` | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
+| https://github.com/SamalBaiturina/gym-crm (this one) | Gym CRM, the main service described in this file | 8080 |
+| https://github.com/SamalBaiturina/eureka-server | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
+| https://github.com/SamalBaiturina/trainer-workload-service | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
 
-Each application is built and run from its own folder. See `eureka-server/README.md` for the discovery server
-and `trainer-workload-service/README.md` for the workload service.
+The services talk to each other only over REST and find each other by name through Eureka.
+This repository also holds the `compose.yml` that runs the whole system.
 
 ## Tech stack
 
@@ -87,8 +87,10 @@ All four parts of the system run in containers described in `compose.yml`:
 | `gym-crm-workload` | `trainer-workload-service` | Trainer Workload service | none |
 | `gym-crm-app` | `app` | Gym CRM | 8080 |
 
-- Each application has its own `Dockerfile` in its folder. The images are built in two stages (Maven build, then a JRE image)
+- Each service has its own `Dockerfile` in its own repository. The images are built in two stages (Maven build, then a JRE image)
   and run as a non-root user.
+- Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one:
+  `compose.yml` builds them from `../eureka-server` and `../trainer-workload-service`.
 - The services find Eureka by its Compose service name (`EUREKA_URL=http://eureka-server:8761/eureka/`) and each other by
   their names in Eureka. No IP address or host of another service is configured anywhere.
 - Every container has a health check on `/actuator/health` (`pg_isready` for the database). The start order follows them
@@ -98,6 +100,19 @@ All four parts of the system run in containers described in `compose.yml`:
   No credentials are stored in a `Dockerfile`, in an image or in git.
 
 Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
+
+### Get the code
+
+Clone the three repositories into the same folder:
+
+```
+git clone https://github.com/SamalBaiturina/gym-crm.git
+git clone https://github.com/SamalBaiturina/eureka-server.git
+git clone https://github.com/SamalBaiturina/trainer-workload-service.git
+cd gym-crm
+```
+
+The result is `gym-crm/`, `eureka-server/` and `trainer-workload-service/` side by side. The commands below run in `gym-crm/`.
 
 ### Configure
 
@@ -253,7 +268,7 @@ In a real deployment they must be closed from outside (a separate management por
 
 ## Trainer Workload integration
 
-Gym CRM reports every added or deleted training to the Trainer Workload service (`trainer-workload-service/`),
+Gym CRM reports every added or deleted training to the Trainer Workload service (https://github.com/SamalBaiturina/trainer-workload-service),
 which counts each trainer's training minutes per month.
 
 - `POST /trainings` reports the new training (`ADD`).
@@ -261,7 +276,7 @@ which counts each trainer's training minutes per month.
   yet, today or later (`DELETE`): their minutes leave the trainers' workload. Past trainings stay counted, the trainers did work them.
 - The report is sent after the database transaction commits, so a rolled-back change is never reported.
 
-- Both services register in the Eureka Discovery Server (`eureka-server/`). Gym CRM calls
+- Both services register in the Eureka Discovery Server (https://github.com/SamalBaiturina/eureka-server). Gym CRM calls
   `http://trainer-workload-service/api/v1/workloads`: the Spring Cloud load balancer turns the logical name into
   the address of a live instance from the registry, so no host or port of the other service is configured.
 - Every call carries a service token in `Authorization: Bearer`: a JWT signed with HS256 and `SERVICE_JWT_SECRET`,
@@ -280,8 +295,8 @@ When the Trainer Workload service is slow or down, Gym CRM keeps working:
 - Fallback: a failed or skipped call is logged at WARN with the training it was about. The user's request still succeeds
   (the training is saved, the trainee is deleted); only that workload report is lost.
 
-Start the services locally in this order: `eureka-server`, `trainer-workload-service`, then Gym CRM
-(`mvn spring-boot:run` in each folder), or all of them at once with Docker, see [Docker](#docker). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
+Start the services locally in this order: the Eureka server, the Trainer Workload service, then Gym CRM
+(`mvn spring-boot:run` in the folder of each repository), or all of them at once with Docker, see [Docker](#docker). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
 `TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 
 ## REST API

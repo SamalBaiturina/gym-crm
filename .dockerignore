@@ -9,5 +9,3 @@ target/
 .DS_Store
 README.md
 CLAUDE.md
-eureka-server/
-trainer-workload-service/

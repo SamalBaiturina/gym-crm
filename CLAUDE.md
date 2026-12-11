@@ -5,31 +5,15 @@ This file is the technical context for AI assistants. Setup instructions and the
 
 ## Repository layout
 
-Independent Maven projects in one repository (no parent POM, each is built from its own folder):
+The system has three microservices, each in its own repository, cloned side by side:
 
-- `/` (root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
-- `eureka-server/`: Eureka Discovery Server (`@EnableEurekaServer`, port 8761). No business code; it does not register itself.
-  Gym CRM and the Trainer Workload service register in it.
-- `trainer-workload-service/`: Trainer Workload service (package `com.epam.gymcrm.workload`). Keeps each trainer's training
-  minutes per year and month in memory. Same hexagonal layout as Gym CRM: `domain` (records `TrainerWorkload`, `YearSummary`,
-  `MonthSummary`, `ActionType`, exceptions), `application` (`WorkloadService`, the `WorkloadUpdate` command,
-  the `TrainerWorkloadRepository` port), `infrastructure` (`InMemoryTrainerWorkloadRepository` on a `ConcurrentHashMap`).
-  A change of one trainer goes through `TrainerWorkloadRepository.compute`, so two updates of the same trainer never overwrite each other.
-  The minutes of a month never go below zero; a month or year left with zero minutes is removed.
-  REST API (`infrastructure.web`): `WorkloadController` under `/api/v1/workloads` (`POST` an added or deleted training, `GET /{username}`,
-  `GET /{username}/years/{year}/months/{month}`), DTOs in `dto`, `GlobalExceptionHandler` and `ApiError` in `error` (same JSON errors as Gym CRM,
-  never a stack trace), `TransactionIdFilter` and `RestCallLoggingFilter` in `logging`. `TransactionIdFilter` keeps the `X-Transaction-Id`
-  sent by Gym CRM, so one operation has the same id in the logs of both services.
-  Security (`infrastructure.security`): an OAuth 2.0 resource server. Every API call needs a service token from Gym CRM
-  in `Authorization: Bearer`: a JWT signed with HS256 and the shared secret `workload.security.jwt.secret` (`SERVICE_JWT_SECRET`,
-  at least 32 bytes, a default only in the `local` profile, which is the default profile), with `iss` = `gym-crm` and
-  `aud` = `trainer-workload-service`. Scope `workload.write` may `POST`, `workload.read` may `GET`; `/actuator/health` and `/actuator/info`
-  are open. `JsonSecurityErrorHandler` answers 401 and 403 in the `ApiError` format. Controller tests use `jwt()` from
-  spring-security-test; `SecurityIntegrationTest` checks real tokens (wrong secret, issuer, audience, expired).
-  It is a Eureka client registered as `trainer-workload-service`; the `@SpringBootTest` tests set `eureka.client.enabled=false`.
+- `gym-crm` (this repository, the root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
+  It also holds `compose.yml`, which runs the whole system, and `.env.example`.
+- `../eureka-server` (https://github.com/SamalBaiturina/eureka-server): Eureka Discovery Server, no business code. Gym CRM and the Trainer Workload service register in it.
+- `../trainer-workload-service` (https://github.com/SamalBaiturina/trainer-workload-service): keeps each trainer's training minutes per month in memory.
+  Gym CRM only calls its REST API through Eureka (see "Trainer Workload integration").
 
-Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release train must match the Spring Boot version
-(Spring Boot 3.5.x uses Spring Cloud 2025.0.x); never mix versions from different trains.
+Each of them has its own `CLAUDE.md`. Never import classes of another service; the services talk only over REST.
 
 ## Build and test
 
@@ -51,8 +35,9 @@ Spring Cloud versions come from the `spring-cloud-dependencies` BOM. The release
 ## Docker
 
 - `compose.yml` runs four containers: `db` (PostgreSQL), `eureka-server`, `trainer-workload-service` and `app` (Gym CRM).
-  Each application has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its folder and its own
-  `.dockerignore`. The root `.dockerignore` excludes `eureka-server/` and `trainer-workload-service/` from the Gym CRM build.
+  Each service has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its own repository and its own
+  `.dockerignore`. Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one
+  (`build: ../eureka-server` and `build: ../trainer-workload-service`).
 - Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET`. Gym CRM and the
   Trainer Workload service run with the `dev` profile, so none of them has a default value there.
 - The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` (the Compose service name) and each other by their

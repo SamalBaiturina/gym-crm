@@ -16,7 +16,8 @@ services:
       retries: 10
 
   eureka-server:
-    build: ./eureka-server
+    # the server has its own repository, cloned next to this one
+    build: ../eureka-server
     image: gym-crm-eureka:1.0
     container_name: gym-crm-eureka
     environment:
@@ -32,7 +33,8 @@ services:
     restart: unless-stopped
 
   trainer-workload-service:
-    build: ./trainer-workload-service
+    # the service has its own repository, cloned next to this one
+    build: ../trainer-workload-service
     image: gym-crm-workload:1.0
     container_name: gym-crm-workload
     depends_on:
