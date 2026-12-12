@@ -10,7 +10,7 @@ The system has three microservices, each in its own repository, cloned side by s
 - `gym-crm` (this repository, the root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
   It also holds `compose.yml`, which runs the whole system, and `.env.example`.
 - `../eureka-server` (https://github.com/SamalBaiturina/eureka-server): Eureka Discovery Server, no business code. Gym CRM and the Trainer Workload service register in it.
-- `../trainer-workload-service` (https://github.com/SamalBaiturina/trainer-workload-service): keeps each trainer's training minutes per month in memory.
+- `../trainer-workload-service` (https://github.com/SamalBaiturina/trainer-workload-service): keeps each trainer's training minutes per month in MongoDB.
   Gym CRM reports trainings to it only through Kafka (see "Trainer Workload integration").
 
 Each of them has its own `CLAUDE.md`. Never import classes of another service; the JSON of the Kafka record is the only contract.
@@ -34,20 +34,20 @@ Each of them has its own `CLAUDE.md`. Never import classes of another service; t
 
 ## Docker
 
-- `compose.yml` runs `db` (PostgreSQL), `kafka` (Apache Kafka 3.9, one KRaft node), `kafka-ui` (port 8090), `eureka-server`,
+- `compose.yml` runs `db` (PostgreSQL), `mongo` (MongoDB 8.0 for the workload service, volume `mongodata`), `kafka` (Apache Kafka 3.9, one KRaft node), `kafka-ui` (port 8090), `eureka-server`,
   `trainer-workload-service` and `app` (Gym CRM).
   Each service has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its own repository and its own
   `.dockerignore`. Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one
   (`build: ../eureka-server` and `build: ../trainer-workload-service`).
 - Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET` (the workload service's
-  read-only API). Gym CRM and the
+  read-only API), `MONGO_PASSWORD` (letters and digits only: it is part of the `MONGODB_URI` that Compose gives the workload service). Gym CRM and the
   Trainer Workload service run with the `dev` profile, so none of them has a default value there.
 - The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` and Kafka at `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`
   (Compose service names). Kafka's second listener `localhost:9094` is for services run with Maven on the host.
   `KAFKA_AUTO_CREATE_TOPICS_ENABLE` is false: topics come from the services' `NewTopic` beans.
-- Every container except `kafka-ui` has a health check; `depends_on` with `condition: service_healthy` starts the database,
+- Every container except `kafka-ui` has a health check; `depends_on` with `condition: service_healthy` starts the databases,
   Kafka and Eureka first, then the two services; Gym CRM does not wait for the workload service.
-  Published: 8080 (Gym CRM), 8761 (Eureka), 9094 (Kafka), 8090 (Kafka UI).
+  Published: 8080 (Gym CRM), 8761 (Eureka), 9094 (Kafka), 8090 (Kafka UI), 27017 (MongoDB, `127.0.0.1` only).
 
 ## Configuration
 
