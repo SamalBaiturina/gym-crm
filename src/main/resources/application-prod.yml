@@ -1,4 +1,4 @@
-# Production: the password has no default, it must be set in the environment
+# Production: the database password and the Kafka address have no default, they must be set in the environment
 spring:
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:5432/gymcrm_prod
@@ -6,3 +6,12 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: 20
+  # the Kafka cluster of this environment, a comma-separated list of brokers
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+
+gymcrm:
+  workload:
+    messaging:
+      # a real cluster: every partition is kept on 3 brokers
+      replicas: ${KAFKA_TOPIC_REPLICAS:3}

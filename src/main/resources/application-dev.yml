@@ -1,4 +1,4 @@
-# Development server: the password has no default, it must be set in the environment
+# Development server: the database password has no default, it must be set in the environment
 spring:
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:5432/gymcrm_dev
@@ -6,3 +6,6 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: 5
+  # in Docker KAFKA_BOOTSTRAP_SERVERS is kafka:9092 (the Compose service name and the INTERNAL listener)
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
