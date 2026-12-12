@@ -13,17 +13,19 @@ Gym CRM is one of three microservices of the system, and each has its own reposi
 | https://github.com/SamalBaiturina/eureka-server | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
 | https://github.com/SamalBaiturina/trainer-workload-service | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
 
-The services talk to each other only over REST and find each other by name through Eureka.
-This repository also holds the `compose.yml` that runs the whole system.
+Gym CRM reports the added and deleted trainings to the Trainer Workload service through Apache Kafka
+(asynchronous messages, see [Trainer Workload integration](#trainer-workload-integration)); both services register in Eureka.
+This repository also holds the `compose.yml` that runs the whole system, Kafka included.
 
 ## Tech stack
 
 - Java 21, Maven
 - Spring Boot 3.5 (Spring Framework 6.2): web (MVC, embedded Tomcat), data JPA, validation, Actuator
+- Spring for Apache Kafka: the producer of the workload records
 - Spring Security: stateless authentication with JWT (signed with HS256 by the Nimbus JOSE library), BCrypt password hashing
 - Jackson (JSON), Hibernate Validator (request validation)
 - Hibernate with PostgreSQL, HikariCP connection pool
-- SLF4J + Logback, JUnit 5, Mockito, Spring MockMvc, H2 (tests only), JaCoCo
+- SLF4J + Logback, JUnit 5, Mockito, Spring MockMvc, H2 and an embedded Kafka broker (tests only), JaCoCo
 - Swagger (OpenAPI) annotations on the controllers
 
 ## Architecture
@@ -38,7 +40,7 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
 - `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean), `SpringPasswordHasher`, the implementation of `PasswordHasher`, and `AuthenticationManagerPasswordVerifier`, the implementation of `PasswordVerifier`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
-- `infrastructure.workload` - the client of the Trainer Workload service: `RestWorkloadReporter` (implements the `WorkloadReporter` port), `ServiceTokenIssuer` (service tokens), `WorkloadClientConfig` (the load-balanced `RestClient`)
+- `infrastructure.messaging` - the Kafka producer of the workload records: `KafkaWorkloadReporter` (implements the `WorkloadReporter` port), `WorkloadMessage` (the JSON contract with the Trainer Workload service), `KafkaConfig` (declares the topic) and `WorkloadMessagingProperties` (`gymcrm.workload.messaging.*`)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
 Ports that change data (`delete`, `updateTrainers`, saving a `Training`) take domain objects instead of ids, so a row loaded by a service is not loaded again by the DAO.
@@ -78,11 +80,13 @@ An executable jar is built with `mvn clean package` and started with `java -jar 
 
 ## Docker
 
-All four parts of the system run in containers described in `compose.yml`:
+All parts of the system run in containers described in `compose.yml`:
 
 | Container | Compose service | What it is | Published port |
 | --- | --- | --- | --- |
 | `gym-crm-db` | `db` | PostgreSQL 16 with the `gymcrm_dev` database | none |
+| `gym-crm-kafka` | `kafka` | Apache Kafka 3.9, one node in KRaft mode (no ZooKeeper) | 9094 (for programs on this machine) |
+| `gym-crm-kafka-ui` | `kafka-ui` | Kafka UI: topics, records, consumer groups | 8090 |
 | `gym-crm-eureka` | `eureka-server` | Eureka Discovery Server | 8761 (dashboard) |
 | `gym-crm-workload` | `trainer-workload-service` | Trainer Workload service | none |
 | `gym-crm-app` | `app` | Gym CRM | 8080 |
@@ -91,11 +95,14 @@ All four parts of the system run in containers described in `compose.yml`:
   and run as a non-root user.
 - Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one:
   `compose.yml` builds them from `../eureka-server` and `../trainer-workload-service`.
-- The services find Eureka by its Compose service name (`EUREKA_URL=http://eureka-server:8761/eureka/`) and each other by
-  their names in Eureka. No IP address or host of another service is configured anywhere.
+- The services find Eureka by its Compose service name (`EUREKA_URL=http://eureka-server:8761/eureka/`) and Kafka by
+  `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`. No IP address of another service is configured anywhere.
+- Kafka has two listeners: `kafka:9092` for the containers and `localhost:9094` for the services started on this machine
+  with `mvn spring-boot:run`. Automatic topic creation is off; the services create the topics with the right number of partitions.
 - Every container has a health check on `/actuator/health` (`pg_isready` for the database). The start order follows them
-  (`depends_on` with `condition: service_healthy`): the database and Eureka first, then the Trainer Workload service, then Gym CRM.
-- The Trainer Workload service publishes no port: only Gym CRM calls it, inside the Compose network.
+  (`depends_on` with `condition: service_healthy`): the database, Kafka and Eureka first, then the two services.
+  Gym CRM does not wait for the Trainer Workload service: it only writes to Kafka.
+- The Trainer Workload service publishes no port.
 - Gym CRM and the Trainer Workload service use the `dev` profile, so every secret must come from the environment.
   No credentials are stored in a `Dockerfile`, in an image or in git.
 
@@ -124,7 +131,7 @@ Open `.env` and set:
 
 - `DB_PASSWORD`: the password of the database user `postgres`.
 - `JWT_SECRET`: signs the users' tokens.
-- `SERVICE_JWT_SECRET`: signs the service tokens between Gym CRM and the Trainer Workload service; it must differ from `JWT_SECRET`.
+- `SERVICE_JWT_SECRET`: protects the read-only REST API of the Trainer Workload service; it must differ from `JWT_SECRET`.
 
 Both secrets must be at least 32 characters long; generate a random one with:
 
@@ -150,8 +157,9 @@ docker compose ps
 curl localhost:8080/actuator/health
 ```
 
-All four containers must be `healthy`. The Eureka dashboard at http://localhost:8761 lists `GYM-CRM` and
-`TRAINER-WORKLOAD-SERVICE`.
+All containers must be `running`, and those with a health check `healthy`. The Eureka dashboard at http://localhost:8761 lists `GYM-CRM` and
+`TRAINER-WORKLOAD-SERVICE`. Kafka UI at http://localhost:8090 shows the topics `trainer-workload` and
+`trainer-workload-dlt` (3 partitions each) and the consumer group `trainer-workload-service`.
 
 Register a trainer and a trainee and add a training, then check that the Trainer Workload service received it:
 
@@ -172,21 +180,38 @@ docker logs gym-crm-workload | grep docker-add-1
 ```
 
 The log line `[docker-add-1] ... ADD 60 min for trainer ...` shows that the training reached the workload service
-with the same transaction id.
+through Kafka with the same transaction id. In Kafka UI the record is in the topic `trainer-workload`.
 
-To see the circuit breaker, stop the workload service and add a few more trainings: they are still saved (`200`),
-and Gym CRM logs a WARN for each report it could not send.
+The services do not depend on each other: stop the workload service, add a training (still `200`), start the service again,
+and it reads the record that waited in the topic:
 
 ```
 docker compose stop trainer-workload-service
-docker logs gym-crm-app | grep "Workload service unavailable"
+curl -i -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/trainings \
+  -H "Content-Type: application/json" -H "X-Transaction-Id: docker-add-2" \
+  -d "{\"traineeUsername\":\"$TRAINEE_USERNAME\",\"trainerUsername\":\"$TRAINER_USERNAME\",\"trainingName\":\"Run\",\"trainingDate\":\"2027-01-16\",\"trainingDuration\":30}"
 docker compose start trainer-workload-service
+sleep 60
+docker logs gym-crm-workload | grep docker-add-2
 ```
+
+An invalid record goes to the dead-letter topic. Write one without `trainerFirstName` straight into Kafka:
+
+```
+docker exec -i gym-crm-kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
+  --topic trainer-workload --property parse.key=true --property key.separator='|' <<'RECORD'
+bad.trainer|{"trainerUsername":"bad.trainer","trainerLastName":"X","isActive":true,"trainingDate":"2027-01-15","trainingDuration":60,"actionType":"ADD"}
+RECORD
+docker logs gym-crm-workload | grep "moved to trainer-workload-dlt"
+```
+
+The record is in the topic `trainer-workload-dlt` in Kafka UI, with the header `dlt-reason`
+(`trainerFirstName: must not be blank`).
 
 ### Logs and shell
 
 ```
-docker logs gym-crm-app            # add -f to follow; gym-crm-workload, gym-crm-eureka, gym-crm-db likewise
+docker logs gym-crm-app            # add -f to follow; gym-crm-workload, gym-crm-kafka, gym-crm-eureka, gym-crm-db likewise
 docker compose logs
 docker exec -it gym-crm-app sh
 ```
@@ -201,6 +226,8 @@ docker compose start app           # start it again, it reconnects to the databa
 docker compose down                # remove the containers, the data stays in the pgdata volume
 docker compose down -v             # also delete the database data
 ```
+
+Kafka keeps its records inside its container, so `docker compose down` deletes them; `stop` and `start` keep them.
 
 The Trainer Workload service keeps its data in memory, so its minutes are lost when its container stops.
 
@@ -225,6 +252,15 @@ the default is `http://localhost:3000`, a front end running locally.
 Passwords are read from environment variables and are never committed. Only `local` has a default password;
 `dev`, `stg` and `prod` have none: set `DB_PASSWORD`, otherwise the database rejects the connection and the application
 does not start, so a misconfigured deployment fails at once.
+
+Kafka is set per profile too:
+
+| Profile | Kafka (`spring.kafka.bootstrap-servers`) | Topic replicas |
+|---------|------------------------------------------|----------------|
+| `local` | `localhost:9094` | 1 |
+| `dev` | `KAFKA_BOOTSTRAP_SERVERS`, default `localhost:9094` | 1 |
+| `stg` | `KAFKA_BOOTSTRAP_SERVERS`, required | `KAFKA_TOPIC_REPLICAS`, default 3 |
+| `prod` | `KAFKA_BOOTSTRAP_SERVERS`, required | `KAFKA_TOPIC_REPLICAS`, default 3 |
 
 Select a profile in one of three ways (set `DB_PASSWORD` first for `dev`, `stg` and `prod`):
 
@@ -269,35 +305,42 @@ In a real deployment they must be closed from outside (a separate management por
 ## Trainer Workload integration
 
 Gym CRM reports every added or deleted training to the Trainer Workload service (https://github.com/SamalBaiturina/trainer-workload-service),
-which counts each trainer's training minutes per month.
+which counts each trainer's training minutes per month. The report is a record in the Apache Kafka topic `trainer-workload`:
+Gym CRM writes it and goes on, the workload service reads it when it can (asynchronous communication).
 
 - `POST /trainings` reports the new training (`ADD`).
 - `DELETE /trainees/{username}` deletes the trainee's trainings by cascade and reports the ones that have not taken place
   yet, today or later (`DELETE`): their minutes leave the trainers' workload. Past trainings stay counted, the trainers did work them.
-- The report is sent after the database transaction commits, so a rolled-back change is never reported.
+- The record is sent after the database transaction commits, so a rolled-back change is never reported.
 
-- Both services register in the Eureka Discovery Server (https://github.com/SamalBaiturina/eureka-server). Gym CRM calls
-  `http://trainer-workload-service/api/v1/workloads`: the Spring Cloud load balancer turns the logical name into
-  the address of a live instance from the registry, so no host or port of the other service is configured.
-- Every call carries a service token in `Authorization: Bearer`: a JWT signed with HS256 and `SERVICE_JWT_SECRET`,
-  a secret shared only by the two services (not `JWT_SECRET`), with `iss` = `gym-crm`, `aud` = `trainer-workload-service`,
-  scope `workload.write`, valid for 5 minutes. A new token is made for every call.
-- Every call carries the transaction id of the current request in `X-Transaction-Id`, so one operation has the same id
-  in the logs of both services.
-- The `local` profile has a development `SERVICE_JWT_SECRET`, the same as the workload service's; every other profile requires it.
+The record:
 
-When the Trainer Workload service is slow or down, Gym CRM keeps working:
+- key: the trainer's username. Records with the same key go to the same partition and are read in order, so the trainings
+  of one trainer are applied in the order they happened;
+- value: JSON text (`WorkloadMessage`), without Java type headers, so the consumer does not depend on Gym CRM's classes:
 
-- Timeouts: 2 seconds to connect, 3 seconds to get the answer (`gymcrm.workload.timeout.*`).
-- Circuit breaker `workload` (Resilience4j through Spring Cloud CircuitBreaker): when at least half of the last 10 calls
-  (at least 4) failed or took longer than 2 seconds, it opens and the calls are not tried for 20 seconds; then 2 trial calls
-  decide whether it closes again. Settings: `resilience4j.circuitbreaker.instances.workload`.
-- Fallback: a failed or skipped call is logged at WARN with the training it was about. The user's request still succeeds
-  (the training is saved, the trainee is deleted); only that workload report is lost.
+  ```json
+  {"trainerUsername":"ivan.petrov","trainerFirstName":"Ivan","trainerLastName":"Petrov","isActive":true,
+   "trainingDate":"2027-01-15","trainingDuration":60,"actionType":"ADD"}
+  ```
 
-Start the services locally in this order: the Eureka server, the Trainer Workload service, then Gym CRM
-(`mvn spring-boot:run` in the folder of each repository), or all of them at once with Docker, see [Docker](#docker). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
-`TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
+- header `transactionId`: the transaction id of the current request, so one operation has the same id in the logs of both services.
+
+The producer (`KafkaWorkloadReporter`, `spring.kafka.producer.*`):
+
+- `acks=all` and idempotence on: the broker confirms the record only when it is stored, and a resend never makes a duplicate;
+- the topic is created at startup with 3 partitions (`gymcrm.workload.messaging.*`); the workload service declares the same topic;
+- when Kafka is down, the user's request still succeeds (the training is saved, the trainee is deleted): the send waits
+  at most 3 seconds for Kafka (`max.block.ms`), gives up after 10 seconds (`delivery.timeout.ms`), and the failure is logged
+  at ERROR with the training it was about; only that workload report is lost;
+- a sent record is logged at INFO with its partition and offset.
+
+The workload service validates every record; an invalid one (a missing field, an unknown action, broken JSON) goes to the
+dead-letter topic `trainer-workload-dlt`, see its README.
+
+Start the services locally: Kafka (`docker compose up -d kafka`), the Eureka server, the Trainer Workload service and Gym CRM
+(`mvn spring-boot:run` in the folder of each repository), or all of them at once with Docker, see [Docker](#docker).
+The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and `TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 
 ## REST API
 
@@ -467,7 +510,10 @@ mvn clean test
   and that saving a training or changing trainers does not load the trainee and trainers again.
 - `ServiceLoggingTest` checks that failures are logged as warnings with the username; the logging filters have their own tests.
 - `ApiDocumentationTest` checks that every controller and endpoint has its OpenAPI description.
-- `EnvironmentProfilesTest` checks that every profile points to its own database.
+- `EnvironmentProfilesTest` checks that every profile points to its own database and its own Kafka.
+- `KafkaWorkloadReporterTest` checks the record (topic, key, value, header), the send after commit, nothing on rollback and
+  the logs of a sent and of a failed record; `KafkaWorkloadReporterIntegrationTest` sends to an embedded Kafka broker
+  (`@EmbeddedKafka`) and reads the JSON back, so no running Kafka is needed.
 - The health indicators are unit tested with Mockito; `MicrometerUsageMetricsTest` checks the counters on an in-memory registry and `UsageMetricsReportingTest` checks that the services report the events (and only successful ones).
 - `mvn clean verify` runs the tests and fails if line coverage drops below 80%.
 - JaCoCo report: `target/site/jacoco/index.html`.
