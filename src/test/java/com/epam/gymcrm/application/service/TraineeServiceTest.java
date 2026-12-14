@@ -4,13 +4,18 @@ import com.epam.gymcrm.application.port.out.PasswordHasher;
 import com.epam.gymcrm.application.port.out.PasswordVerifier;
 import com.epam.gymcrm.application.port.out.TraineeDao;
 import com.epam.gymcrm.application.port.out.TrainerDao;
+import com.epam.gymcrm.application.port.out.TrainingDao;
 import com.epam.gymcrm.application.port.out.UsageMetrics;
+import com.epam.gymcrm.application.port.out.WorkloadChange;
+import com.epam.gymcrm.application.port.out.WorkloadReporter;
 import com.epam.gymcrm.domain.exception.ForbiddenOperationException;
 import com.epam.gymcrm.domain.exception.NotFoundException;
 import com.epam.gymcrm.domain.model.AuthenticatedUser;
 import com.epam.gymcrm.domain.model.Role;
 import com.epam.gymcrm.domain.model.Trainee;
+import com.epam.gymcrm.domain.model.TraineeTrainingCriteria;
 import com.epam.gymcrm.domain.model.Trainer;
+import com.epam.gymcrm.domain.model.Training;
 import com.epam.gymcrm.domain.model.TrainingType;
 import com.epam.gymcrm.domain.model.User;
 import org.junit.jupiter.api.Test;
@@ -20,7 +25,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -32,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,6 +67,10 @@ class TraineeServiceTest {
     private PasswordVerifier passwordVerifier;
     @Mock
     private UsageMetrics usageMetrics;
+    @Mock
+    private TrainingDao trainingDao;
+    @Mock
+    private WorkloadReporter workloadReporter;
     @InjectMocks
     private TraineeService service;
 
@@ -250,19 +262,41 @@ class TraineeServiceTest {
 
     // ---------- delete ----------
 
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 7);
+
     @Test
-    void delete_removesTheAuthenticatedTrainee() {
+    void delete_removesTheAuthenticatedTraineeAndTakesUpcomingTrainingsOffTheWorkload() {
+        service.setClock(Clock.fixed(TODAY.atStartOfDay().toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
         Trainee trainee = givenStoredTrainee(true);
+        Trainer trainer = new Trainer(5L, new User("Anna", "Brown", "Anna.Brown", "x", true), new TrainingType("YOGA"));
+        Training upcoming = new Training(9L, trainee, trainer, "Yoga", trainer.specialization(), TODAY.plusDays(3), 45);
+        when(trainingDao.findForTrainee("John.Smith", new TraineeTrainingCriteria(TODAY, null, null, null)))
+                .thenReturn(List.of(upcoming));
 
         service.delete(USER);
 
         verify(traineeDao).delete(trainee);
+        verify(workloadReporter).report(new WorkloadChange("Anna.Brown", "Anna", "Brown", true,
+                TODAY.plusDays(3), 45, WorkloadChange.Action.DELETE));
+    }
+
+    @Test
+    void delete_withoutUpcomingTrainings_reportsNothing() {
+        Trainee trainee = givenStoredTrainee(true);
+        when(trainingDao.findForTrainee(eq("John.Smith"), any()))
+                .thenReturn(List.of());
+
+        service.delete(USER);
+
+        verify(traineeDao).delete(trainee);
+        verifyNoInteractions(workloadReporter);
     }
 
     @Test
     void delete_forTrainerUser_isForbiddenAndDeletesNothing() {
         assertThrows(ForbiddenOperationException.class, () -> service.delete(TRAINER_USER));
         verify(traineeDao, never()).delete(any());
+        verifyNoInteractions(workloadReporter);
     }
 
     // ---------- trainers ----------

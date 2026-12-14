@@ -3,6 +3,19 @@
 Gym CRM built with Spring Boot and Hibernate (JPA) on PostgreSQL.
 Manages trainees, trainers and trainings through a REST API.
 
+## Repository layout
+
+Gym CRM is one of three microservices of the system, and each has its own repository:
+
+| Repository | Service | Port |
+| --- | --- | --- |
+| https://github.com/SamalBaiturina/gym-crm (this one) | Gym CRM, the main service described in this file | 8080 |
+| https://github.com/SamalBaiturina/eureka-server | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
+| https://github.com/SamalBaiturina/trainer-workload-service | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
+
+The services talk to each other only over REST and find each other by name through Eureka.
+This repository also holds the `compose.yml` that runs the whole system.
+
 ## Tech stack
 
 - Java 21, Maven
@@ -25,6 +38,7 @@ Hexagonal (onion) layout, dependencies point towards the domain model:
 - `infrastructure.monitoring` - the custom Actuator health indicators and the Micrometer implementation of `UsageMetrics`
 - `infrastructure.security` - Spring Security: `SecurityConfig` (the filter chain and the access rules), `JwtService` (issues and checks tokens), `JwtAuthenticationFilter`, `AccountUserDetailsService`, `JsonSecurityErrorHandler` (401 and 403 in JSON), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` (which web pages may call the API from a browser), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` (refuses a blocked username before the password check), `PasswordEncoderConfig` (the BCrypt `PasswordEncoder` bean), `SpringPasswordHasher`, the implementation of `PasswordHasher`, and `AuthenticationManagerPasswordVerifier`, the implementation of `PasswordVerifier`
 - `infrastructure.web` - the REST layer: `controller`, `dto`, `error` (global exception handler), `logging` (servlet filters, registered as Spring beans)
+- `infrastructure.workload` - the client of the Trainer Workload service: `RestWorkloadReporter` (implements the `WorkloadReporter` port), `ServiceTokenIssuer` (service tokens), `WorkloadClientConfig` (the load-balanced `RestClient`)
 
 JPA entities are separate classes in the infrastructure layer, so the domain model stays free of persistence annotations.
 Ports that change data (`delete`, `updateTrainers`, saving a `Training`) take domain objects instead of ids, so a row loaded by a service is not loaded again by the DAO.
@@ -64,12 +78,41 @@ An executable jar is built with `mvn clean package` and started with `java -jar 
 
 ## Docker
 
-The application and its PostgreSQL database run in two containers described in `compose.yml`.
-The application uses the `dev` profile and connects to the database by the Compose service name `db`.
-All settings come from environment variables; no credentials are stored in the `Dockerfile`, in the image or in git.
-The image is built in two stages (Maven build, then a JRE image) and the application runs as a non-root user.
+All four parts of the system run in containers described in `compose.yml`:
+
+| Container | Compose service | What it is | Published port |
+| --- | --- | --- | --- |
+| `gym-crm-db` | `db` | PostgreSQL 16 with the `gymcrm_dev` database | none |
+| `gym-crm-eureka` | `eureka-server` | Eureka Discovery Server | 8761 (dashboard) |
+| `gym-crm-workload` | `trainer-workload-service` | Trainer Workload service | none |
+| `gym-crm-app` | `app` | Gym CRM | 8080 |
+
+- Each service has its own `Dockerfile` in its own repository. The images are built in two stages (Maven build, then a JRE image)
+  and run as a non-root user.
+- Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one:
+  `compose.yml` builds them from `../eureka-server` and `../trainer-workload-service`.
+- The services find Eureka by its Compose service name (`EUREKA_URL=http://eureka-server:8761/eureka/`) and each other by
+  their names in Eureka. No IP address or host of another service is configured anywhere.
+- Every container has a health check on `/actuator/health` (`pg_isready` for the database). The start order follows them
+  (`depends_on` with `condition: service_healthy`): the database and Eureka first, then the Trainer Workload service, then Gym CRM.
+- The Trainer Workload service publishes no port: only Gym CRM calls it, inside the Compose network.
+- Gym CRM and the Trainer Workload service use the `dev` profile, so every secret must come from the environment.
+  No credentials are stored in a `Dockerfile`, in an image or in git.
 
 Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
+
+### Get the code
+
+Clone the three repositories into the same folder:
+
+```
+git clone https://github.com/SamalBaiturina/gym-crm.git
+git clone https://github.com/SamalBaiturina/eureka-server.git
+git clone https://github.com/SamalBaiturina/trainer-workload-service.git
+cd gym-crm
+```
+
+The result is `gym-crm/`, `eureka-server/` and `trainer-workload-service/` side by side. The commands below run in `gym-crm/`.
 
 ### Configure
 
@@ -77,8 +120,13 @@ Requirements: Docker Desktop (or Docker Engine with the Compose plugin).
 cp .env.example .env
 ```
 
-Open `.env` and set `DB_PASSWORD` and `JWT_SECRET`. The secret signs the tokens and must be at least 32 characters long;
-generate a random one with:
+Open `.env` and set:
+
+- `DB_PASSWORD`: the password of the database user `postgres`.
+- `JWT_SECRET`: signs the users' tokens.
+- `SERVICE_JWT_SECRET`: signs the service tokens between Gym CRM and the Trainer Workload service; it must differ from `JWT_SECRET`.
+
+Both secrets must be at least 32 characters long; generate a random one with:
 
 ```
 openssl rand -base64 48
@@ -93,38 +141,68 @@ docker compose up -d --build
 ```
 
 On the first start PostgreSQL creates the `gymcrm_dev` database and runs `src/main/resources/db/schema.sql`.
-The application starts when the database is healthy, so allow about 40 seconds.
+The containers start one after another as their dependencies become healthy, so allow about two minutes.
 
 ### Verify
 
 ```
 docker compose ps
 curl localhost:8080/actuator/health
-curl -X POST localhost:8080/trainees -H "Content-Type: application/json" \
-  -d '{"firstName":"John","lastName":"Smith","dateOfBirth":"2000-01-01","address":"Astana"}'
 ```
 
-Both containers must be `healthy` and the health response must contain `"status":"UP"`.
-The registration returns the generated username and password and a token, see [REST API](#rest-api) for the other calls.
+All four containers must be `healthy`. The Eureka dashboard at http://localhost:8761 lists `GYM-CRM` and
+`TRAINER-WORKLOAD-SERVICE`.
+
+Register a trainer and a trainee and add a training, then check that the Trainer Workload service received it:
+
+```
+TRAINER=$(curl -s -X POST localhost:8080/trainers -H "Content-Type: application/json" \
+  -d '{"firstName":"Lena","lastName":"Orlova","specializationId":2}')
+TRAINER_USERNAME=$(echo "$TRAINER" | sed 's/.*"username":"\([^"]*\)".*/\1/')
+TRAINEE=$(curl -s -X POST localhost:8080/trainees -H "Content-Type: application/json" \
+  -d '{"firstName":"Max","lastName":"Kim","dateOfBirth":"2000-01-01","address":"Astana"}')
+TRAINEE_USERNAME=$(echo "$TRAINEE" | sed 's/.*"username":"\([^"]*\)".*/\1/')
+TOKEN=$(echo "$TRAINEE" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+
+curl -i -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/trainings \
+  -H "Content-Type: application/json" -H "X-Transaction-Id: docker-add-1" \
+  -d "{\"traineeUsername\":\"$TRAINEE_USERNAME\",\"trainerUsername\":\"$TRAINER_USERNAME\",\"trainingName\":\"Yoga\",\"trainingDate\":\"2027-01-15\",\"trainingDuration\":60}"
+
+docker logs gym-crm-workload | grep docker-add-1
+```
+
+The log line `[docker-add-1] ... ADD 60 min for trainer ...` shows that the training reached the workload service
+with the same transaction id.
+
+To see the circuit breaker, stop the workload service and add a few more trainings: they are still saved (`200`),
+and Gym CRM logs a WARN for each report it could not send.
+
+```
+docker compose stop trainer-workload-service
+docker logs gym-crm-app | grep "Workload service unavailable"
+docker compose start trainer-workload-service
+```
 
 ### Logs and shell
 
 ```
-docker logs gym-crm-app            # add -f to follow
+docker logs gym-crm-app            # add -f to follow; gym-crm-workload, gym-crm-eureka, gym-crm-db likewise
 docker compose logs
 docker exec -it gym-crm-app sh
 ```
 
-The application writes its logs to standard output.
+The applications write their logs to standard output.
 
 ### Stop and restart
 
 ```
-docker compose stop app            # stop only the application
-docker compose start app           # start it again, it reconnects to the database
+docker compose stop app            # stop only Gym CRM
+docker compose start app           # start it again, it reconnects to the database and to Eureka
 docker compose down                # remove the containers, the data stays in the pgdata volume
 docker compose down -v             # also delete the database data
 ```
+
+The Trainer Workload service keeps its data in memory, so its minutes are lost when its container stops.
 
 ## Environments
 
@@ -187,6 +265,39 @@ A counter starts at 0 when the application starts and grows until the next resta
 
 The Actuator endpoints do not need a token and are not written to the REST call log.
 In a real deployment they must be closed from outside (a separate management port or a firewall).
+
+## Trainer Workload integration
+
+Gym CRM reports every added or deleted training to the Trainer Workload service (https://github.com/SamalBaiturina/trainer-workload-service),
+which counts each trainer's training minutes per month.
+
+- `POST /trainings` reports the new training (`ADD`).
+- `DELETE /trainees/{username}` deletes the trainee's trainings by cascade and reports the ones that have not taken place
+  yet, today or later (`DELETE`): their minutes leave the trainers' workload. Past trainings stay counted, the trainers did work them.
+- The report is sent after the database transaction commits, so a rolled-back change is never reported.
+
+- Both services register in the Eureka Discovery Server (https://github.com/SamalBaiturina/eureka-server). Gym CRM calls
+  `http://trainer-workload-service/api/v1/workloads`: the Spring Cloud load balancer turns the logical name into
+  the address of a live instance from the registry, so no host or port of the other service is configured.
+- Every call carries a service token in `Authorization: Bearer`: a JWT signed with HS256 and `SERVICE_JWT_SECRET`,
+  a secret shared only by the two services (not `JWT_SECRET`), with `iss` = `gym-crm`, `aud` = `trainer-workload-service`,
+  scope `workload.write`, valid for 5 minutes. A new token is made for every call.
+- Every call carries the transaction id of the current request in `X-Transaction-Id`, so one operation has the same id
+  in the logs of both services.
+- The `local` profile has a development `SERVICE_JWT_SECRET`, the same as the workload service's; every other profile requires it.
+
+When the Trainer Workload service is slow or down, Gym CRM keeps working:
+
+- Timeouts: 2 seconds to connect, 3 seconds to get the answer (`gymcrm.workload.timeout.*`).
+- Circuit breaker `workload` (Resilience4j through Spring Cloud CircuitBreaker): when at least half of the last 10 calls
+  (at least 4) failed or took longer than 2 seconds, it opens and the calls are not tried for 20 seconds; then 2 trial calls
+  decide whether it closes again. Settings: `resilience4j.circuitbreaker.instances.workload`.
+- Fallback: a failed or skipped call is logged at WARN with the training it was about. The user's request still succeeds
+  (the training is saved, the trainee is deleted); only that workload report is lost.
+
+Start the services locally in this order: the Eureka server, the Trainer Workload service, then Gym CRM
+(`mvn spring-boot:run` in the folder of each repository), or all of them at once with Docker, see [Docker](#docker). The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and
+`TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 
 ## REST API
 

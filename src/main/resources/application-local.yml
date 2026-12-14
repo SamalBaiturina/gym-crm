@@ -11,3 +11,7 @@ gymcrm:
   jwt:
     # only for local development; every other profile must set JWT_SECRET
     secret: ${JWT_SECRET:local-development-only-secret-0123456789}
+  workload:
+    token:
+      # the same development value as in the local profile of the Trainer Workload service
+      secret: ${SERVICE_JWT_SECRET:local-service-secret-for-development-only-0123}

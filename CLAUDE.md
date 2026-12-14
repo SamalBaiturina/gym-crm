@@ -3,6 +3,18 @@
 Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Spring Security (JWT), Hibernate (JPA), PostgreSQL.
 This file is the technical context for AI assistants. Setup instructions and the API reference are in `README.md`.
 
+## Repository layout
+
+The system has three microservices, each in its own repository, cloned side by side:
+
+- `gym-crm` (this repository, the root): Gym CRM, the main service. Everything below in this file is about it unless a section says otherwise.
+  It also holds `compose.yml`, which runs the whole system, and `.env.example`.
+- `../eureka-server` (https://github.com/SamalBaiturina/eureka-server): Eureka Discovery Server, no business code. Gym CRM and the Trainer Workload service register in it.
+- `../trainer-workload-service` (https://github.com/SamalBaiturina/trainer-workload-service): keeps each trainer's training minutes per month in memory.
+  Gym CRM only calls its REST API through Eureka (see "Trainer Workload integration").
+
+Each of them has its own `CLAUDE.md`. Never import classes of another service; the services talk only over REST.
+
 ## Build and test
 
 | Task | Command |
@@ -11,6 +23,7 @@ This file is the technical context for AI assistants. Setup instructions and the
 | Build | `mvn clean package` |
 | Run the application | `mvn spring-boot:run` |
 | Tests and the 80% coverage check | `mvn clean verify` |
+| Run all services in Docker | `docker compose up -d --build` (settings in `.env`, see `.env.example`) |
 
 - Database: PostgreSQL, database `gymcrm`. `src/main/resources/db/schema.sql` creates the tables
   and inserts the training types.
@@ -18,6 +31,19 @@ This file is the technical context for AI assistants. Setup instructions and the
 - Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate`: it checks the schema and never changes it.
 - Tests use in-memory H2. The JaCoCo report is written to `target/site/jacoco` during `mvn test`;
   the 80% line coverage check runs in `mvn verify`.
+
+## Docker
+
+- `compose.yml` runs four containers: `db` (PostgreSQL), `eureka-server`, `trainer-workload-service` and `app` (Gym CRM).
+  Each service has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its own repository and its own
+  `.dockerignore`. Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one
+  (`build: ../eureka-server` and `build: ../trainer-workload-service`).
+- Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET`. Gym CRM and the
+  Trainer Workload service run with the `dev` profile, so none of them has a default value there.
+- The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` (the Compose service name) and each other by their
+  names in Eureka. Never put an IP address or a host of another service into a configuration.
+- Every container has a health check; `depends_on` with `condition: service_healthy` starts the database and Eureka first,
+  then the Trainer Workload service, then Gym CRM. Only 8080 (Gym CRM) and 8761 (Eureka) are published.
 
 ## Configuration
 
@@ -46,11 +72,12 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | --- | --- |
 | `domain.model` | Immutable records (`Trainee`, `Trainer`, `Training`, `TrainingType`, `User`), value objects (`AuthenticatedUser`, `Role`, training search criteria) |
 | `domain.exception` | `ValidationException`, `NotFoundException`, `ForbiddenOperationException` |
-| `application.port.out` | DAO interfaces implemented by the persistence layer, `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
+| `application.port.out` | DAO interfaces implemented by the persistence layer, `WorkloadReporter` and `WorkloadChange` (reporting an added or deleted training to the Trainer Workload service), `UsageMetrics` (business events that are counted), `PasswordHasher` (hashing passwords) and `PasswordVerifier` (checking the old password at a password change) |
 | `application.service` | Services, use-case commands (`RegisterTrainee`, `RegisterTrainer`, `UpdateTrainee`, `AddTrainingCommand`), read models (`TraineeProfile`, `TrainerProfile`, `UserAccount`), `Registered` (registration result: profile + generated password), `AuthenticationService` (finds the account of a username, records password checks), `AccountService` (password change through the service of the caller's role), `LoginAttemptService` (brute-force protection) |
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
+| `infrastructure.workload` | Client of the Trainer Workload service: `WorkloadClientConfig` (`@LoadBalanced` `RestClient.Builder`, the `workloadRestClient` bean), `WorkloadClientProperties` (`gymcrm.workload.*`), `ServiceTokenIssuer` (service JWTs), `RestWorkloadReporter` (the HTTP call), `ResilientWorkloadReporter` (`@Primary` implementation of `WorkloadReporter`: a decorator with the after-commit send, the circuit breaker and the fallback), `WorkloadTimeouts` (`gymcrm.workload.timeout.*`), `WorkloadRequest` (the body of the workload API) |
 | `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
@@ -105,7 +132,29 @@ Rules:
   through the `PasswordHasher` port and must not import Spring Security. `User.password` always holds the hash;
   registration returns the plain generated password separately in `Registered`, once, and the database never holds it.
   A new password longer than 72 bytes is rejected (BCrypt ignores the rest).
-- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`.
+- A service test that uses `@InjectMocks` and creates an account or changes a password needs `@Mock PasswordHasher`; one that uses `@InjectMocks AuthenticationService` needs `@Mock LoginAttemptService`; one that changes a password needs `@Mock PasswordVerifier`; `TrainingService` and `TraineeService` tests need `@Mock WorkloadReporter` (and `TraineeService` tests `@Mock TrainingDao`).
+
+## Trainer Workload integration
+
+- Gym CRM and the Trainer Workload service are Eureka clients (`spring-cloud-starter-netflix-eureka-client`, registry at
+  `eureka.client.service-url.defaultZone` = `EUREKA_URL`, default `http://localhost:8761/eureka/`, `prefer-ip-address: true`).
+- `RestWorkloadReporter` posts a `WorkloadRequest` to `gymcrm.workload.base-url` + `/api/v1/workloads`. The base URL is the logical
+  name `http://trainer-workload-service`; the `@LoadBalanced` builder resolves it through Eureka. Never configure a host or port of the service.
+- Every call gets a new token from `ServiceTokenIssuer`: HS256 with `gymcrm.workload.token.secret` (`SERVICE_JWT_SECRET`, at least 32 bytes,
+  a different secret from `JWT_SECRET`; the `local` profile has a default equal to the workload service's), `iss` and `sub` = `gym-crm`,
+  `aud` = `gymcrm.workload.token.audience`, scope `workload.write`, lifetime `gymcrm.workload.token.expiration` (5 minutes).
+- The transaction id from the MDC goes out in `X-Transaction-Id`; without one the header is not sent.
+- The services get `ResilientWorkloadReporter` (`@Primary`), a decorator around `RestWorkloadReporter`:
+  inside a transaction it sends after the commit (`TransactionSynchronization.afterCommit`), so a rollback reports nothing;
+  the call runs in the Spring Cloud circuit breaker `workload` (Resilience4j, `resilience4j.circuitbreaker.instances.workload`);
+  a failed or not permitted call ends in the fallback, a WARN log line, and is never thrown to the service.
+  The MDC is copied into the call, so the transaction id survives a thread change.
+- Timeouts come from the HTTP client (`SimpleClientHttpRequestFactory`, `gymcrm.workload.timeout.connect` 2 s, `read` 3 s);
+  the Resilience4j time limiter and bulkhead are off (`spring.cloud.circuitbreaker.*`), so the call runs on the request's thread.
+- `TrainingService.addTraining` reports `ADD` for the saved training. `TraineeService.delete` loads the trainee's trainings
+  from today on (its `Clock`, replaceable in tests), deletes the trainee and reports `DELETE` for each of them; past trainings stay counted.
+- Tests: `RestWorkloadReporterTest` uses `MockRestServiceServer` bound to a plain `RestClient.Builder` (no Eureka);
+  `ServiceTokenIssuerTest` decodes the tokens with the shared secret.
 
 ## Errors
 
