@@ -67,8 +67,8 @@ public class TrainingService {
      * Adds a training between the trainee and the trainer found by username. The training type is
      * the trainer's specialization. The caller must be the trainee or the trainer of the training.
      * The caller has already proved who he is (the web layer authenticates him),
-     * so no password is passed here. The training's minutes are reported to the Trainer Workload service;
-     * if that service cannot be reached, the training is still saved.
+     * so no password is passed here. The training's minutes are reported to the Trainer Workload service
+     * through Kafka; if Kafka cannot be reached, the training is still saved.
      *
      * @throws ForbiddenOperationException if the caller is neither the trainee nor the trainer
      */

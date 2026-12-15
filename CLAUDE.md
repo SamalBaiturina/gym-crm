@@ -1,6 +1,6 @@
 # Gym CRM System
 
-Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Spring Security (JWT), Hibernate (JPA), PostgreSQL.
+Backend for a gym: trainees, trainers and their trainings. Java 21, Maven, Spring Boot, Spring Security (JWT), Hibernate (JPA), PostgreSQL, Spring for Apache Kafka.
 This file is the technical context for AI assistants. Setup instructions and the API reference are in `README.md`.
 
 ## Repository layout
@@ -11,9 +11,9 @@ The system has three microservices, each in its own repository, cloned side by s
   It also holds `compose.yml`, which runs the whole system, and `.env.example`.
 - `../eureka-server` (https://github.com/SamalBaiturina/eureka-server): Eureka Discovery Server, no business code. Gym CRM and the Trainer Workload service register in it.
 - `../trainer-workload-service` (https://github.com/SamalBaiturina/trainer-workload-service): keeps each trainer's training minutes per month in memory.
-  Gym CRM only calls its REST API through Eureka (see "Trainer Workload integration").
+  Gym CRM reports trainings to it only through Kafka (see "Trainer Workload integration").
 
-Each of them has its own `CLAUDE.md`. Never import classes of another service; the services talk only over REST.
+Each of them has its own `CLAUDE.md`. Never import classes of another service; the JSON of the Kafka record is the only contract.
 
 ## Build and test
 
@@ -29,21 +29,25 @@ Each of them has its own `CLAUDE.md`. Never import classes of another service; t
   and inserts the training types.
 - The database password comes from the `DB_PASSWORD` environment variable. Never put it into a file.
 - Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate`: it checks the schema and never changes it.
-- Tests use in-memory H2. The JaCoCo report is written to `target/site/jacoco` during `mvn test`;
+- Tests use in-memory H2 and an embedded Kafka broker (`@EmbeddedKafka`), so they need no running database or Kafka. The JaCoCo report is written to `target/site/jacoco` during `mvn test`;
   the 80% line coverage check runs in `mvn verify`.
 
 ## Docker
 
-- `compose.yml` runs four containers: `db` (PostgreSQL), `eureka-server`, `trainer-workload-service` and `app` (Gym CRM).
+- `compose.yml` runs `db` (PostgreSQL), `kafka` (Apache Kafka 3.9, one KRaft node), `kafka-ui` (port 8090), `eureka-server`,
+  `trainer-workload-service` and `app` (Gym CRM).
   Each service has its own two-stage `Dockerfile` (Maven build, then a JRE image, non-root user) in its own repository and its own
   `.dockerignore`. Eureka and the Trainer Workload service are built from their own repositories, cloned next to this one
   (`build: ../eureka-server` and `build: ../trainer-workload-service`).
-- Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET`. Gym CRM and the
+- Settings come from `.env` (template: `.env.example`): `DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET` (the workload service's
+  read-only API). Gym CRM and the
   Trainer Workload service run with the `dev` profile, so none of them has a default value there.
-- The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` (the Compose service name) and each other by their
-  names in Eureka. Never put an IP address or a host of another service into a configuration.
-- Every container has a health check; `depends_on` with `condition: service_healthy` starts the database and Eureka first,
-  then the Trainer Workload service, then Gym CRM. Only 8080 (Gym CRM) and 8761 (Eureka) are published.
+- The services reach Eureka at `EUREKA_URL=http://eureka-server:8761/eureka/` and Kafka at `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`
+  (Compose service names). Kafka's second listener `localhost:9094` is for services run with Maven on the host.
+  `KAFKA_AUTO_CREATE_TOPICS_ENABLE` is false: topics come from the services' `NewTopic` beans.
+- Every container except `kafka-ui` has a health check; `depends_on` with `condition: service_healthy` starts the database,
+  Kafka and Eureka first, then the two services; Gym CRM does not wait for the workload service.
+  Published: 8080 (Gym CRM), 8761 (Eureka), 9094 (Kafka), 8090 (Kafka UI).
 
 ## Configuration
 
@@ -55,6 +59,8 @@ Each of them has its own `CLAUDE.md`. Never import classes of another service; t
   (with Maven: `-Dspring-boot.run.profiles=<name>`).
 - Every environment has its own database (`gymcrm`, `gymcrm_dev`, `gymcrm_stg`, `gymcrm_prod`) and its own connection pool size.
   Passwords and hosts come from environment variables (`DB_PASSWORD`, `DB_HOST`, `DB_USER`); only `local` has a default password, `dev`, `stg` and `prod` require `DB_PASSWORD`.
+- Kafka per profile: `spring.kafka.bootstrap-servers` is `localhost:9094` in `local`, `KAFKA_BOOTSTRAP_SERVERS` with that default in `dev`,
+  `KAFKA_BOOTSTRAP_SERVERS` required in `stg` and `prod`, where `gymcrm.workload.messaging.replicas` is `KAFKA_TOPIC_REPLICAS` (default 3).
 - Actuator exposes only `health`, `info` and `prometheus` (`management.endpoints.web.exposure.include`).
   `SecurityConfig` makes them public, so they need no token.
 - JWT settings are under `gymcrm.jwt` (`JwtProperties`): `secret` comes from the `JWT_SECRET` environment variable
@@ -77,7 +83,7 @@ Hexagonal (ports and adapters). Dependencies point inward only: `infrastructure`
 | `infrastructure.web` | Controllers, DTOs, error handling, request logging filters |
 | `infrastructure.persistence` | DAO implementations, JPA entities, mappers |
 | `infrastructure.monitoring` | Custom Actuator health indicators, `MicrometerUsageMetrics` (implements `UsageMetrics`) |
-| `infrastructure.workload` | Client of the Trainer Workload service: `WorkloadClientConfig` (`@LoadBalanced` `RestClient.Builder`, the `workloadRestClient` bean), `WorkloadClientProperties` (`gymcrm.workload.*`), `ServiceTokenIssuer` (service JWTs), `RestWorkloadReporter` (the HTTP call), `ResilientWorkloadReporter` (`@Primary` implementation of `WorkloadReporter`: a decorator with the after-commit send, the circuit breaker and the fallback), `WorkloadTimeouts` (`gymcrm.workload.timeout.*`), `WorkloadRequest` (the body of the workload API) |
+| `infrastructure.messaging` | Kafka producer of the workload records: `KafkaWorkloadReporter` (implementation of `WorkloadReporter`: after-commit send, logs, never throws), `WorkloadMessage` (the JSON value, the contract with the workload service), `KafkaConfig` (the `NewTopic` bean), `WorkloadMessagingProperties` (`gymcrm.workload.messaging.*`) |
 | `infrastructure.security` | Spring Security: `SecurityConfig` (filter chain, access rules, `AuthenticationManager`), `JwtService`, `JwtProperties`, `JwtAuthenticationFilter`, `AccountUserDetailsService` and `AccountUserDetails`, `JsonSecurityErrorHandler` (401/403 bodies), `JwtLogoutHandler` and `RevokedTokenStore` (logout), `CorsConfig` and `CorsProperties` (CORS), `AuthenticationEventListener`, `LoginBlockingAuthenticationManager` and `LoginBlockedException` (brute-force block), `PasswordEncoderConfig` (BCrypt), `SpringPasswordHasher` (implements `PasswordHasher`), `AuthenticationManagerPasswordVerifier` (implements `PasswordVerifier`) |
 
 Rules:
@@ -138,23 +144,23 @@ Rules:
 
 - Gym CRM and the Trainer Workload service are Eureka clients (`spring-cloud-starter-netflix-eureka-client`, registry at
   `eureka.client.service-url.defaultZone` = `EUREKA_URL`, default `http://localhost:8761/eureka/`, `prefer-ip-address: true`).
-- `RestWorkloadReporter` posts a `WorkloadRequest` to `gymcrm.workload.base-url` + `/api/v1/workloads`. The base URL is the logical
-  name `http://trainer-workload-service`; the `@LoadBalanced` builder resolves it through Eureka. Never configure a host or port of the service.
-- Every call gets a new token from `ServiceTokenIssuer`: HS256 with `gymcrm.workload.token.secret` (`SERVICE_JWT_SECRET`, at least 32 bytes,
-  a different secret from `JWT_SECRET`; the `local` profile has a default equal to the workload service's), `iss` and `sub` = `gym-crm`,
-  `aud` = `gymcrm.workload.token.audience`, scope `workload.write`, lifetime `gymcrm.workload.token.expiration` (5 minutes).
-- The transaction id from the MDC goes out in `X-Transaction-Id`; without one the header is not sent.
-- The services get `ResilientWorkloadReporter` (`@Primary`), a decorator around `RestWorkloadReporter`:
-  inside a transaction it sends after the commit (`TransactionSynchronization.afterCommit`), so a rollback reports nothing;
-  the call runs in the Spring Cloud circuit breaker `workload` (Resilience4j, `resilience4j.circuitbreaker.instances.workload`);
-  a failed or not permitted call ends in the fallback, a WARN log line, and is never thrown to the service.
-  The MDC is copied into the call, so the transaction id survives a thread change.
-- Timeouts come from the HTTP client (`SimpleClientHttpRequestFactory`, `gymcrm.workload.timeout.connect` 2 s, `read` 3 s);
-  the Resilience4j time limiter and bulkhead are off (`spring.cloud.circuitbreaker.*`), so the call runs on the request's thread.
+  Gym CRM does not call the workload service over HTTP any more.
+- `KafkaWorkloadReporter` writes a `ProducerRecord` to `gymcrm.workload.messaging.topic` (`trainer-workload`) through Boot's
+  `KafkaTemplate<String, WorkloadMessage>`: key = trainer username (one trainer's records stay in one partition, in order),
+  value = `WorkloadMessage` as JSON (`JsonSerializer`, `spring.json.add.type.headers: false`), header `transactionId` from the MDC
+  (not sent when the MDC has none).
+- Inside a transaction the record is sent after the commit (`TransactionSynchronization.afterCommit`), so a rollback reports nothing.
+- The send never throws to the service: a failed future or a thrown `KafkaException` is logged at ERROR; a sent record is
+  logged at INFO with partition and offset. The log callback restores the caller's MDC.
+- Producer settings in `application.yml`: `acks: all`, `enable.idempotence: true`, `max.block.ms` 3 s (how long a request
+  waits for Kafka metadata), `request.timeout.ms` 5 s, `delivery.timeout.ms` 10 s.
+- `KafkaConfig` declares the topic (`TopicBuilder`, 3 partitions, `replicas` per profile); `KafkaAdmin` creates it at startup.
+  The workload service declares the same topic and its dead-letter topic `trainer-workload-dlt`, and handles invalid records.
 - `TrainingService.addTraining` reports `ADD` for the saved training. `TraineeService.delete` loads the trainee's trainings
   from today on (its `Clock`, replaceable in tests), deletes the trainee and reports `DELETE` for each of them; past trainings stay counted.
-- Tests: `RestWorkloadReporterTest` uses `MockRestServiceServer` bound to a plain `RestClient.Builder` (no Eureka);
-  `ServiceTokenIssuerTest` decodes the tokens with the shared secret.
+- Never log the trainer's first and last name; `WorkloadMessage.toString` leaves them out.
+- Tests: `KafkaWorkloadReporterTest` mocks `KafkaTemplate` and captures the `ProducerRecord`;
+  `KafkaWorkloadReporterIntegrationTest` uses `@EmbeddedKafka` and a plain consumer to read the JSON back.
 
 ## Errors
 
