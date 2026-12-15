@@ -23,6 +23,8 @@ Each of them has its own `CLAUDE.md`. Never import classes of another service; t
 | Build | `mvn clean package` |
 | Run the application | `mvn spring-boot:run` |
 | Tests and the 80% coverage check | `mvn clean verify` |
+| Component scenarios only (Cucumber), optionally by tag | `mvn test -Dtest=GymCrmComponentTest -Dcucumber.filter.tags="@trainings"` |
+| Integration scenarios too (needs Docker and `../trainer-workload-service`) | `mvn verify -Pintegration` |
 | Run all services in Docker | `docker compose up -d --build` (settings in `.env`, see `.env.example`) |
 
 - Database: PostgreSQL, database `gymcrm`. `src/main/resources/db/schema.sql` creates the tables
@@ -203,6 +205,18 @@ Requests rejected by the security filters never reach Spring MVC: `JsonSecurityE
   and mocked services. The base class imports the real security setup: call `givenAccount(username, role, active)`
   and send `bearer(username)` as the `Authorization` header. `SecurityRulesTest` covers the access rules.
   `LoginAttemptService` is a mock there (nobody is blocked); stub `remainingBlock(username)` to test a blocked user.
+- Component tests are Cucumber scenarios (BDD) in `src/test/resources/features/component`, one `.feature` file per
+  endpoint, tagged with the endpoint (`@trainings`...) and the kind (`@positive`, `@negative`, `@edge-case`, `@security`).
+  `GymCrmComponentTest` is the JUnit 5 suite that runs them; `GymCrmCucumberConfiguration` is the only
+  `@CucumberContextConfiguration` of the glue package `com.epam.gymcrm.component`: the whole application on H2
+  (`cucumber-h2.properties`, training types from `db/test-training-types.sql`) with `@EmbeddedKafka`.
+  Shared step state lives in the `@ScenarioScope` bean `GymCrmScenarioState`; hooks empty the database and clear
+  the login blocks around every scenario. Requests go through `support/GymCrmApi` (MockMvc).
+- Integration tests are Cucumber scenarios in `src/test/resources/features/integration`, glue `com.epam.gymcrm.integration`,
+  run by `GymCrmIntegrationIT` only with `-Pintegration` (Failsafe). `IntegrationEnvironment` starts Kafka, MongoDB and
+  the Trainer Workload image (built from `../trainer-workload-service/Dockerfile`) with Testcontainers; Gym CRM runs in
+  the test JVM. A check of an asynchronous result waits with Awaitility, never `Thread.sleep`.
+- A new endpoint gets a `.feature` file with positive, negative and security scenarios.
 - Test names state the behavior, for example `getReturnsTheProfileWithTrainers`.
 - Every new behavior needs unit tests, including the rejected paths (401, 403, 404, validation).
 - Line coverage must stay at 80% or higher (JaCoCo, checked by `mvn clean verify`).

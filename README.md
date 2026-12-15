@@ -520,6 +520,67 @@ The controllers are annotated with Swagger (OpenAPI) annotations: a tag per cont
 mvn clean test
 ```
 
+There are three levels of tests:
+
+| Level | What runs | Where | Command |
+| --- | --- | --- | --- |
+| Unit | one class, the rest mocked | `src/test/java/com/epam/gymcrm/{application,domain,infrastructure}` | `mvn test` |
+| Component | the whole Gym CRM on H2 and an embedded Kafka broker, BDD scenarios in Cucumber | `features/component`, steps in `com.epam.gymcrm.component` | `mvn test` |
+| Integration | Gym CRM with the real Trainer Workload service, Kafka and MongoDB in Docker (Testcontainers), Cucumber | `features/integration`, steps in `com.epam.gymcrm.integration` | `mvn verify -Pintegration` |
+
+### Component tests (Cucumber)
+
+The scenarios are written in Gherkin (Given / When / Then) in `src/test/resources/features/component`, one file per endpoint.
+`GymCrmComponentTest` runs them as a JUnit 5 suite, so `mvn test` and `mvn verify` run them with the unit tests and JaCoCo
+counts their coverage. The whole application runs: the filters, the security chain with real tokens, the controllers,
+the services, Hibernate on in-memory H2 and the Kafka producer on an embedded broker. A scenario registers its users
+through the API, calls the API as a guest or as a logged-in user, and checks the response and the records sent to the
+workload topic. Before every scenario the database is emptied, so the scenarios do not depend on each other.
+
+Every feature file has a tag for its endpoint, every scenario a tag for its kind:
+
+| Tag | Endpoint |
+| --- | --- |
+| `@registration` | `POST /trainees`, `POST /trainers` |
+| `@login` | `POST /login`, `PUT /login`, `POST /logout` |
+| `@trainee-profile` | `GET`, `PUT`, `DELETE /trainees/{username}`, `PATCH /trainees/{username}/active` |
+| `@trainee-trainers` | `GET /trainees/{username}/not-assigned-trainers`, `PUT /trainees/{username}/trainers` |
+| `@trainer-profile` | `GET`, `PUT /trainers/{username}`, `PATCH /trainers/{username}/active` |
+| `@trainings` | `POST /trainings`, `GET /trainees/{username}/trainings`, `GET /trainers/{username}/trainings` |
+| `@training-types` | `GET /training-types` |
+| `@positive`, `@negative`, `@edge-case` | the kind of scenario |
+| `@security` | login, tokens and access rules (401, 403, 429) |
+
+```
+mvn test -Dtest=GymCrmComponentTest                                          # all component scenarios
+mvn test -Dtest=GymCrmComponentTest -Dcucumber.filter.tags="@trainings"      # one endpoint
+mvn test -Dtest=GymCrmComponentTest -Dcucumber.filter.tags="@security"       # login and access rules
+mvn test -Dtest=GymCrmComponentTest -Dcucumber.filter.tags="@trainings and @negative"
+```
+
+The report is written to `target/cucumber/gym-crm-component.html`.
+
+### Integration tests (Cucumber + Testcontainers)
+
+The scenarios in `src/test/resources/features/integration` check that the two services work together: a training added
+through Gym CRM's REST API travels through Kafka to the Trainer Workload service and shows up in its REST API; a training
+that Gym CRM rejects never arrives; deleting a trainee takes the minutes away. Gym CRM runs inside the test (on H2);
+Kafka, MongoDB and the Trainer Workload service run in Docker. The workload image is built from the Dockerfile of the
+`trainer-workload-service` repository, which must be cloned next to this one (or give its folder with
+`-Dworkload.project.dir=...`). The first run builds the image and takes a few minutes.
+
+They need a running Docker, so they run only with the `integration` Maven profile (Failsafe plugin, class `GymCrmIntegrationIT`):
+
+```
+mvn verify -Pintegration                                                     # all tests, then the integration scenarios
+mvn -Pintegration test-compile failsafe:integration-test failsafe:verify     # only the integration scenarios
+mvn -Pintegration test-compile failsafe:integration-test failsafe:verify -Dcucumber.filter.tags="@negative"
+```
+
+The report is written to `target/cucumber/gym-crm-integration.html`.
+
+### Unit tests
+
 - Service tests use Mockito mocks.
 - Controller tests use `@WebMvcTest`: the real controllers, the Spring Security chain with real tokens, the filters and the exception handler, with mocked services.
 - `SecurityRulesTest` checks the access rules: no token, a broken, foreign or expired token, another user's data, a deactivated account.
