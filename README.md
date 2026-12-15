@@ -11,11 +11,11 @@ Gym CRM is one of three microservices of the system, and each has its own reposi
 | --- | --- | --- |
 | https://github.com/SamalBaiturina/gym-crm (this one) | Gym CRM, the main service described in this file | 8080 |
 | https://github.com/SamalBaiturina/eureka-server | Eureka Discovery Server: the registry where the services find each other by name | 8761 |
-| https://github.com/SamalBaiturina/trainer-workload-service | Trainer Workload: each trainer's training minutes per month, kept in memory | 8081 |
+| https://github.com/SamalBaiturina/trainer-workload-service | Trainer Workload: each trainer's training minutes per month, stored in MongoDB | 8081 |
 
 Gym CRM reports the added and deleted trainings to the Trainer Workload service through Apache Kafka
 (asynchronous messages, see [Trainer Workload integration](#trainer-workload-integration)); both services register in Eureka.
-This repository also holds the `compose.yml` that runs the whole system, Kafka included.
+This repository also holds the `compose.yml` that runs the whole system, Kafka and MongoDB included.
 
 ## Tech stack
 
@@ -85,6 +85,7 @@ All parts of the system run in containers described in `compose.yml`:
 | Container | Compose service | What it is | Published port |
 | --- | --- | --- | --- |
 | `gym-crm-db` | `db` | PostgreSQL 16 with the `gymcrm_dev` database | none |
+| `gym-crm-mongo` | `mongo` | MongoDB 8.0 with the `trainer_workload` database of the Trainer Workload service | 27017 (this machine only) |
 | `gym-crm-kafka` | `kafka` | Apache Kafka 3.9, one node in KRaft mode (no ZooKeeper) | 9094 (for programs on this machine) |
 | `gym-crm-kafka-ui` | `kafka-ui` | Kafka UI: topics, records, consumer groups | 8090 |
 | `gym-crm-eureka` | `eureka-server` | Eureka Discovery Server | 8761 (dashboard) |
@@ -99,10 +100,12 @@ All parts of the system run in containers described in `compose.yml`:
   `KAFKA_BOOTSTRAP_SERVERS=kafka:9092`. No IP address of another service is configured anywhere.
 - Kafka has two listeners: `kafka:9092` for the containers and `localhost:9094` for the services started on this machine
   with `mvn spring-boot:run`. Automatic topic creation is off; the services create the topics with the right number of partitions.
-- Every container has a health check on `/actuator/health` (`pg_isready` for the database). The start order follows them
-  (`depends_on` with `condition: service_healthy`): the database, Kafka and Eureka first, then the two services.
+- Every container has a health check on `/actuator/health` (`pg_isready` for PostgreSQL, a ping for MongoDB). The start order follows them
+  (`depends_on` with `condition: service_healthy`): the databases, Kafka and Eureka first, then the two services.
   Gym CRM does not wait for the Trainer Workload service: it only writes to Kafka.
-- The Trainer Workload service publishes no port.
+- The Trainer Workload service publishes no port. It finds MongoDB by the Compose service name
+  (`MONGODB_URI=mongodb://workload:<MONGO_PASSWORD>@mongo:27017/trainer_workload?authSource=admin`); the MongoDB port 27017 is
+  published to this machine only (`127.0.0.1`), for a service started with Maven and for a MongoDB client.
 - Gym CRM and the Trainer Workload service use the `dev` profile, so every secret must come from the environment.
   No credentials are stored in a `Dockerfile`, in an image or in git.
 
@@ -131,6 +134,7 @@ Open `.env` and set:
 
 - `DB_PASSWORD`: the password of the database user `postgres`.
 - `JWT_SECRET`: signs the users' tokens.
+- `MONGO_PASSWORD`: the password of the MongoDB user `workload`; it is part of a connection URL, so use only letters and digits.
 - `SERVICE_JWT_SECRET`: protects the read-only REST API of the Trainer Workload service; it must differ from `JWT_SECRET`.
 
 Both secrets must be at least 32 characters long; generate a random one with:
@@ -208,6 +212,22 @@ docker logs gym-crm-workload | grep "moved to trainer-workload-dlt"
 The record is in the topic `trainer-workload-dlt` in Kafka UI, with the header `dlt-reason`
 (`trainerFirstName: must not be blank`).
 
+The workload service keeps its data in MongoDB. Look at the document of a trainer and at the indexes (the password is taken
+from the container's own environment, so you do not type it):
+
+```
+docker exec gym-crm-mongo sh -c 'mongosh --quiet -u workload -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin trainer_workload --eval "db.trainer_workloads.find().toArray()"'
+docker exec gym-crm-mongo sh -c 'mongosh --quiet -u workload -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin trainer_workload --eval "db.trainer_workloads.getIndexes()"'
+```
+
+The first command shows one document per trainer with `years` and `months`, the second the index `first_name_last_name_idx`
+on `firstName` and `lastName`. The data survives a restart of the service:
+
+```
+docker compose restart trainer-workload-service
+docker exec gym-crm-mongo sh -c 'mongosh --quiet -u workload -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin trainer_workload --eval "db.trainer_workloads.countDocuments()"'
+```
+
 ### Logs and shell
 
 ```
@@ -223,13 +243,14 @@ The applications write their logs to standard output.
 ```
 docker compose stop app            # stop only Gym CRM
 docker compose start app           # start it again, it reconnects to the database and to Eureka
-docker compose down                # remove the containers, the data stays in the pgdata volume
-docker compose down -v             # also delete the database data
+docker compose down                # remove the containers, the data stays in the pgdata and mongodata volumes
+docker compose down -v             # also delete the data of both databases
 ```
 
 Kafka keeps its records inside its container, so `docker compose down` deletes them; `stop` and `start` keep them.
 
-The Trainer Workload service keeps its data in memory, so its minutes are lost when its container stops.
+The Trainer Workload service keeps its data in MongoDB (the `mongodata` volume), so its minutes survive a restart of its container
+and `docker compose down`; only `docker compose down -v` deletes them.
 
 ## Environments
 
@@ -338,7 +359,8 @@ The producer (`KafkaWorkloadReporter`, `spring.kafka.producer.*`):
 The workload service validates every record; an invalid one (a missing field, an unknown action, broken JSON) goes to the
 dead-letter topic `trainer-workload-dlt`, see its README.
 
-Start the services locally: Kafka (`docker compose up -d kafka`), the Eureka server, the Trainer Workload service and Gym CRM
+Start the services locally: Kafka and MongoDB (`docker compose up -d kafka mongo`), the Eureka server, the Trainer Workload service
+(it needs `MONGODB_URI` with the password from `.env`, see its README) and Gym CRM
 (`mvn spring-boot:run` in the folder of each repository), or all of them at once with Docker, see [Docker](#docker).
 The Eureka dashboard at http://localhost:8761 shows `GYM-CRM` and `TRAINER-WORKLOAD-SERVICE` once they have registered (up to 30 seconds).
 

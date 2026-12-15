@@ -15,6 +15,28 @@ services:
       timeout: 5s
       retries: 10
 
+  # MongoDB: the database of the Trainer Workload service, one document per trainer
+  mongo:
+    image: mongo:8.0
+    container_name: gym-crm-mongo
+    environment:
+      # the first start creates this user (in the admin database) and the database below
+      MONGO_INITDB_ROOT_USERNAME: workload
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+      MONGO_INITDB_DATABASE: trainer_workload
+    volumes:
+      - mongodata:/data/db
+    ports:
+      # only this machine may connect (for the service started with mvn spring-boot:run and for a MongoDB client)
+      - "127.0.0.1:27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   # Apache Kafka, one node in KRaft mode: it is the broker and its own controller, no ZooKeeper
   kafka:
     image: apache/kafka:3.9.1
@@ -92,6 +114,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      mongo:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: dev
       EUREKA_URL: http://eureka-server:8761/eureka/
@@ -99,6 +123,8 @@ services:
       SERVICE_JWT_SECRET: ${SERVICE_JWT_SECRET}
       # the Compose service name of Kafka and its INTERNAL listener, never localhost inside a container
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # the Compose service name of MongoDB, never localhost inside a container; the password comes from .env
+      MONGODB_URI: mongodb://workload:${MONGO_PASSWORD}@mongo:27017/trainer_workload?authSource=admin
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health"]
       interval: 10s
@@ -139,3 +165,4 @@ services:
 
 volumes:
   pgdata:
+  mongodata:
